@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { SoundEngine } from '../src/audio/soundEngine';
+import type { SoundFrameInput } from '../src/audio/strokeSynth';
 import { computeStageView } from '../src/core/math';
 import { createProportionsState } from '../src/core/proportions';
 import { BodyMesh, MESH_QUAD_COUNT } from '../src/physics/bodyMesh';
@@ -304,150 +305,96 @@ describe('Canvas2DMeshRenderer accumulated-delta & WebGLMeshRenderer context res
   });
 });
 
-describe('SoundEngine silence, iOS interrupted recovery, and node disconnect hygiene', () => {
-  it('silences corona/crackles when stationary or withdrawn, disconnects one-shot GainNodes, and recovers from interrupted statechange', async () => {
-    const docListeners = new Map<string, Array<() => void>>();
-    const winListeners = new Map<string, Array<() => void>>();
-    const ctxListeners = new Map<string, Array<() => void>>();
-
-    let docHidden = false;
-    globalThis.document = {
-      get hidden() {
-        return docHidden;
-      },
-      addEventListener: (type: string, cb: () => void) => {
-        const list = docListeners.get(type) ?? [];
-        list.push(cb);
-        docListeners.set(type, list);
-      },
-      removeEventListener: (type: string, cb: () => void) => {
-        const list = docListeners.get(type) ?? [];
-        docListeners.set(type, list.filter((fn) => fn !== cb));
-      },
-    } as unknown as Document;
-
-    interface MockParam {
-      targets: number[];
-      setValueAtTime: (v: number) => void;
-      setTargetAtTime: (v: number) => void;
-      linearRampToValueAtTime: (v: number) => void;
-      exponentialRampToValueAtTime: (v: number) => void;
+describe('SoundEngine', () => {
+  class Param {
+    targets: number[] = [];
+    get value() { return this.targets.at(-1) ?? 0; }
+    set value(v: number) { this.setValueAtTime(v); }
+    setValueAtTime(v: number, ...times: number[]) {
+      if (![v, ...times].every(Number.isFinite)) throw Error('Non-finite automation');
+      this.targets.push(v);
     }
+    setTargetAtTime = this.setValueAtTime;
+    linearRampToValueAtTime = this.setValueAtTime;
+    exponentialRampToValueAtTime = this.setValueAtTime;
+    cancelScheduledValues() {}
+  }
 
-    const makeParam = (): MockParam => {
-      const targets: number[] = [];
-      return {
-        targets,
-        setValueAtTime: (v: number) => targets.push(v),
-        setTargetAtTime: (v: number) => targets.push(v),
-        linearRampToValueAtTime: (v: number) => targets.push(v),
-        exponentialRampToValueAtTime: (v: number) => targets.push(v),
+  class MockAudioContext extends EventTarget {
+    sampleRate = 48000;
+    currentTime = 1;
+    state = 'suspended';
+    destination = {};
+    resumeCalls = 0;
+    resumeBehavior = async () => { this.state = 'running'; };
+    async resume() {
+      this.resumeCalls++;
+      await this.resumeBehavior();
+    }
+    async close() { this.state = 'closed'; }
+    createBuffer(_channels: number, length: number) {
+      const data = new Float32Array(length);
+      return { duration: length / this.sampleRate, getChannelData: () => data };
+    }
+    gains: Array<{ gain: Param }> = [];
+    filters: Array<{ type: string; frequency: Param }> = [];
+    sources: Array<{
+      kind: 'osc' | 'buf'; loop: boolean; frequency: Param; startTime: number; stopTime: number;
+      onended: (() => void) | null; disconnected: boolean;
+    }> = [];
+    nodes: { disconnected: boolean }[] = [];
+    node() {
+      const node = {
+        context: this,
+        disconnected: false,
+        connect: () => {},
+        disconnect: () => { node.disconnected = true; },
       };
-    };
-
-    const createdGains: Array<{ gain: MockParam; disconnected: boolean }> = [];
-    const createdOneShotSources: Array<{ onended: (() => void) | null; kind: 'buf' | 'osc' }> = [];
-    let resumeCalls = 0;
-    let resumeBehavior: () => Promise<void> = async function (this: MockAudioContext) {
-      this.state = 'running';
-    };
-
-    class MockAudioContext {
-      sampleRate = 48000;
-      currentTime = 1.0;
-      state = 'suspended';
-      destination = {};
-
-      addEventListener(type: string, cb: () => void) {
-        const list = ctxListeners.get(type) ?? [];
-        list.push(cb);
-        ctxListeners.set(type, list);
-      }
-
-      removeEventListener(type: string, cb: () => void) {
-        const list = ctxListeners.get(type) ?? [];
-        ctxListeners.set(type, list.filter((fn) => fn !== cb));
-      }
-
-      createBuffer(_ch: number, len: number) {
-        const data = new Float32Array(len);
-        return { getChannelData: () => data };
-      }
-
-      createGain() {
-        const node = {
-          gain: makeParam(),
-          disconnected: false,
-          connect: () => {},
-          disconnect: () => {
-            node.disconnected = true;
-          },
-        };
-        createdGains.push(node);
-        return node;
-      }
-
-      createBiquadFilter() {
-        return {
-          type: 'lowpass',
-          frequency: makeParam(),
-          Q: makeParam(),
-          connect: () => {},
-          disconnect: () => {},
-        };
-      }
-
-      createBufferSource() {
-        const src = {
-          buffer: null,
-          loop: false,
-          playbackRate: makeParam(),
-          onended: null as (() => void) | null,
-          kind: 'buf' as const,
-          connect: () => {},
-          disconnect: () => {},
-          start: () => {},
-          stop: () => {},
-        };
-        createdOneShotSources.push(src);
-        return src;
-      }
-
-      createOscillator() {
-        const osc = {
-          type: 'sine',
-          frequency: makeParam(),
-          onended: null as (() => void) | null,
-          kind: 'osc' as const,
-          connect: () => {},
-          disconnect: () => {},
-          start: () => {},
-          stop: () => {},
-        };
-        createdOneShotSources.push(osc);
-        return osc;
-      }
-
-      async resume() {
-        resumeCalls++;
-        await resumeBehavior.call(this);
-      }
-
-      async close() {
-        this.state = 'closed';
-      }
+      this.nodes.push(node);
+      return node;
     }
-
-    let activeCtx: MockAudioContext | null = null;
-    class CapturingAudioContext extends MockAudioContext {
-      constructor() {
-        super();
-        activeCtx = this;
-      }
+    createGain() {
+      const node = Object.assign(this.node(), { gain: new Param() });
+      this.gains.push(node);
+      return node;
     }
+    createBiquadFilter() {
+      const node = Object.assign(this.node(), { type: 'lowpass', frequency: new Param(), Q: new Param() });
+      this.filters.push(node);
+      return node;
+    }
+    createWaveShaper() { return this.node(); }
+    createStereoPanner() { return Object.assign(this.node(), { pan: new Param() }); }
+    source(kind: 'buf' | 'osc') {
+      const src = Object.assign(this.node(), {
+        kind, loop: false, frequency: new Param(), playbackRate: new Param(),
+        onended: null as (() => void) | null, startTime: 0, stopTime: Infinity,
+        start(at: number) { this.startTime = at; },
+        stop(at: number) { this.stopTime = at; },
+      });
+      this.sources.push(src);
+      return src;
+    }
+    createBufferSource() { return Object.assign(this.source('buf'), { buffer: null }); }
+    createOscillator() { return this.source('osc'); }
+  }
 
+  const tail: SoundFrameInput = {
+    spec: getPokemonSpec('pikachu'), zone: 'electric-tail', scute: null,
+    activeStroke: true, pressure: 0.9, speed: 0.35, velocity: { u: 0.35, v: 0 },
+    comfort: 0.9, staticCharge: 0.95, cheekProximity: 0, trillTriggered: false,
+    crackles: [{ intensity: 0.9, nearTail: true, pitchJitter: 0.4 }],
+  };
+
+  async function setup() {
+    const doc = Object.assign(new EventTarget(), { hidden: false });
+    const winListeners = new Map<string, Array<() => void>>();
+    const contexts: MockAudioContext[] = [];
+    globalThis.document = doc as unknown as Document;
     globalThis.window = {
-      AudioContext: CapturingAudioContext,
+      AudioContext: class extends MockAudioContext {
+        constructor() { super(); contexts.push(this); }
+      },
       addEventListener: (type: string, cb: () => void) => {
         const list = winListeners.get(type) ?? [];
         list.push(cb);
@@ -458,81 +405,142 @@ describe('SoundEngine silence, iOS interrupted recovery, and node disconnect hyg
         winListeners.set(type, list.filter((fn) => fn !== cb));
       },
     } as unknown as Window & typeof globalThis;
-
-    const pikachu = getPokemonSpec('pikachu');
     const sound = new SoundEngine();
-    expect(await sound.toggle(pikachu)).toBe(true);
-    expect(activeCtx).not.toBeNull();
+    expect(contexts).toHaveLength(0);
+    const enabling = sound.toggle();
+    await sound.toggle();
+    expect(await enabling).toBe(true);
+    expect(contexts).toHaveLength(1);
+    const ctx = contexts[0]!;
+    expect(ctx.resumeCalls).toBe(1);
+    const masterGain = ctx.gains[0]!;
+    const layers = ctx.gains.slice(1);
+    const bands = ctx.filters.filter((f) => f.type === 'bandpass');
+    const stroke = (input: Partial<SoundFrameInput>, dt = 1 / 60) => {
+      const count = ctx.sources.length;
+      sound.update(dt, { ...tail, ...input });
+      return ctx.sources.slice(count);
+    };
+    return { ctx, doc, sound, winListeners, masterGain, layers, bands, stroke };
+  }
 
-    // Persistent graph allocates 8 GainNodes: masterGain(0), foleyGain(1), purrPulseGain(2),
-    // purrLfoDepth(3), purrMasterGain(4), harmonicTrim(5), humGain(6), coronaGain(7)
-    const masterGain = createdGains[0]!;
-    const coronaGain = createdGains[7]!;
-    const baseSourceCount = createdOneShotSources.length;
-
-    // 1. Stationary tail hover (speed = 0): coronaTarget = 0, zero crackle nodes spawned
-    sound.update(0.016, {
-      spec: pikachu,
-      activeStroke: true,
-      strokingTail: true,
-      pressure: 0.9,
-      speed: 0,
-      comfort: 0.5,
-      airflow: 0.5,
-      staticCharge: 0.95,
-      trillTriggered: false,
-      crackles: [{ intensity: 0.9, nearTail: true, pitchJitter: 0.4 }],
-    });
-    expect(coronaGain.gain.targets.at(-1)).toBe(0);
-    expect(createdOneShotSources.length).toBe(baseSourceCount);
-
-    // 2. Withdrawn (activeStroke = false): coronaTarget = 0, zero crackle nodes spawned
-    sound.update(0.016, {
-      spec: pikachu,
-      activeStroke: false,
-      strokingTail: false,
-      pressure: 0,
-      speed: 0.25,
-      comfort: 0.5,
-      airflow: 0.5,
-      staticCharge: 0.95,
-      trillTriggered: false,
-      crackles: [{ intensity: 0.9, nearTail: true, pitchJitter: 0.4 }],
-    });
-    expect(coronaGain.gain.targets.at(-1)).toBe(0);
-    expect(createdOneShotSources.length).toBe(baseSourceCount);
-
-    // 3. Active brisk motion on tail + trill: coronaGain > 0, spawns trill + crackle nodes and disconnects onended
-    const gainsBeforeBurst = createdGains.length;
-    sound.update(0.016, {
-      spec: pikachu,
-      activeStroke: true,
-      strokingTail: true,
-      pressure: 0.9,
-      speed: 0.35,
-      comfort: 0.7,
-      airflow: 0.5,
-      staticCharge: 0.95,
-      trillTriggered: true,
-      crackles: [{ intensity: 0.9, nearTail: true, pitchJitter: 0.4 }],
-    });
-    expect(coronaGain.gain.targets.at(-1)).toBeGreaterThan(0.02);
-    expect(createdOneShotSources.length).toBe(baseSourceCount + 3); // trill osc + crackle noise + crackle ping
-    const oneShotGains = createdGains.slice(gainsBeforeBurst);
-    expect(oneShotGains).toHaveLength(3);
-
-    for (const src of createdOneShotSources.slice(baseSourceCount)) {
-      src.onended?.();
+  it('silences every layer on hover or withdrawal despite high comfort, charge and queued events', async () => {
+    const { ctx, sound, stroke, layers } = await setup();
+    expect(ctx.sources.every((src) => src.kind === 'buf' && src.loop)).toBe(true);
+    expect(layers.length).toBeGreaterThan(0);
+    for (const idle of [{ speed: 0 }, { speed: 0.012 }, { activeStroke: false }, { speed: Infinity }]) {
+      stroke({ crackles: [] });
+      expect(layers.every(({ gain }) => gain.value > 0)).toBe(true);
+      expect(stroke({ ...idle, trillTriggered: true })).toHaveLength(0);
+      expect(layers.every(({ gain }) => gain.value === 0)).toBe(true);
     }
-    for (const g of oneShotGains) {
-      expect(g.disconnected).toBe(true);
-    }
+    expect(stroke({ speed: 0.02, trillTriggered: true })).toHaveLength(0);
+    expect(stroke({ pressure: NaN, velocity: { u: NaN, v: Infinity } })).toHaveLength(0);
+    stroke({ staticCharge: NaN, crackles: [{ intensity: Infinity, pitchJitter: NaN, nearTail: false }] }, NaN);
+    await sound.toggle();
+    expect(layers.every(({ gain }) => gain.value === 0)).toBe(true);
+    sound.dispose();
+  });
 
-    // 4. Non-visibility iOS 'interrupted' statechange attaches gesture resume on pointerdown/pointerup/click/keydown.
-    //    If resume() rejects on pointerdown, listeners re-attach so pointerup/click resumes and restores masterGain to 1.
+  it('excites two brief shell modes at seams and reversals but not mid-plate or on skin', async () => {
+    const { ctx, sound, stroke, bands } = await setup();
+    const spec = getPokemonSpec('squirtle');
+    expect(stroke({ spec, zone: 'smooth-skin' })).toHaveLength(0);
+    const skin = bands.map((band) => band.frequency.value);
+    const shell = { spec, zone: 'shell', scute: 0 } as const;
+    const knock = stroke(shell);
+    expect(bands.map((band) => band.frequency.value)).not.toEqual(skin);
+    expect(knock.map((src) => src.kind)).toEqual(['osc', 'osc']);
+    expect(Math.abs(knock[0]!.frequency.value - 340)).toBeLessThan(12);
+    expect(Math.abs(knock[1]!.frequency.value - 890)).toBeLessThan(30);
+    expect(knock.every((src) => src.stopTime - src.startTime < 0.055)).toBe(true);
+    ctx.currentTime += 0.2;
+    expect(stroke(shell)).toHaveLength(0);
+    expect(stroke({ ...shell, scute: 1 })).toHaveLength(2);
+    ctx.currentTime += 0.2;
+    expect(stroke({ ...shell, scute: 1, velocity: { u: -0.35, v: 0 } })).toHaveLength(2);
+    sound.dispose();
+  });
+
+  it('brightens on leaves, crinkles in clusters, then settles back on skin', async () => {
+    const { sound, stroke, bands } = await setup();
+    const spec = getPokemonSpec('bulbasaur');
+    const skin = { spec, zone: 'smooth-skin' } as const;
+    expect(stroke(skin)).toHaveLength(0);
+    const skinHz = Math.max(...bands.map((band) => band.frequency.value));
+    const leaf = { spec, zone: 'bulb-leaf' } as const;
+    const burst = stroke(leaf);
+    expect(Math.max(...bands.map((band) => band.frequency.value))).toBeGreaterThan(skinHz * 2);
+    expect(burst.filter((s) => s.kind === 'buf').length).toBeGreaterThanOrEqual(2);
+    expect(burst.some((s) => s.kind === 'osc' && s.frequency.value < 240)).toBe(true);
+    expect(stroke(leaf)).toHaveLength(0);
+    expect(stroke(skin)).toHaveLength(0);
+    expect(Math.max(...bands.map((band) => band.frequency.value))).toBe(skinHz);
+    sound.dispose();
+  });
+
+  it('softens the ruff, adds ember pops to the flame, and puffs on plush reversals', async () => {
+    const { ctx, stroke, bands, sound } = await setup();
+    const eevee = getPokemonSpec('eevee');
+    expect(stroke({ spec: eevee, zone: 'short-fur' })).toHaveLength(0);
+    const back = bands.map((band) => band.frequency.value);
+    expect(stroke({ spec: eevee, zone: 'fluffy-ruff' })).toHaveLength(1);
+    expect(bands.every((band, i) => band.frequency.value < back[i]!)).toBe(true);
+
+    ctx.currentTime += 0.5;
+    const charmander = getPokemonSpec('charmander');
+    expect(stroke({ spec: charmander, zone: 'smooth-skin' })).toHaveLength(0);
+    const flame = stroke({ spec: charmander, zone: 'flame-tail' });
+    expect(flame.some((s) => s.stopTime - s.startTime < 0.03)).toBe(true);
+    expect(flame.some((s) => s.stopTime - s.startTime > 0.1)).toBe(true);
+
+    ctx.currentTime += 0.5;
+    const plush = { spec: getPokemonSpec('jigglypuff'), zone: 'bouncy-plush' } as const;
+    expect(stroke(plush)).toHaveLength(0);
+    expect(stroke({ ...plush, velocity: { u: -0.35, v: 0 } })).toHaveLength(1);
+    sound.dispose();
+    expect(ctx.nodes.every((node) => node.disconnected)).toBe(true);
+  });
+
+  it('discharges on tail and cheeks in short clusters without a pitched ping', async () => {
+    const { ctx, sound, stroke } = await setup();
+    for (const input of [{}, { zone: 'short-fur' as const, cheekProximity: 0.9 }]) {
+      const sparks = stroke(input);
+      expect(sparks.length).toBeGreaterThanOrEqual(2);
+      expect(sparks.every((s) => s.kind === 'buf' && s.stopTime - s.startTime <= 0.007)).toBe(true);
+      const spacing = sparks[1]!.startTime - sparks[0]!.startTime;
+      expect(spacing).toBeGreaterThanOrEqual(0.008);
+      expect(spacing).toBeLessThanOrEqual(0.028);
+      expect(stroke(input)).toHaveLength(0);
+      ctx.currentTime += 0.5;
+    }
+    expect(stroke({ zone: 'short-fur' })).toHaveLength(1);
+    sound.dispose();
+  });
+
+  it('gates voices by comfort and disconnects every one-shot source, filter and gain', async () => {
+    const { sound, ctx, stroke } = await setup();
+    const nodeCount = ctx.nodes.length;
+    expect(stroke({ comfort: 0.5, trillTriggered: true, crackles: [] })).toHaveLength(0);
+    const shots = stroke({ trillTriggered: true });
+    const notes = shots.filter((src) => src.kind === 'osc');
+    expect(notes).toHaveLength(2);
+    expect(notes[1]!.startTime).toBeGreaterThan(notes[0]!.stopTime);
+    for (const shot of shots) {
+      expect(shot.stopTime - shot.startTime).toBeLessThan(0.3);
+      shot.onended?.();
+    }
+    expect(ctx.nodes.slice(nodeCount).every((node) => node.disconnected)).toBe(true);
+    sound.dispose();
+    expect(ctx.state).toBe('closed');
+    expect(ctx.sources.every((src) => src.disconnected)).toBe(true);
+  });
+
+  it('retries iOS interrupted resume across gestures, mutes hidden tabs and restores on return', async () => {
+    const { ctx, sound, doc, winListeners, masterGain } = await setup();
     masterGain.gain.targets.length = 0;
-    activeCtx!.state = 'interrupted';
-    for (const cb of ctxListeners.get('statechange') ?? []) cb();
+    ctx.state = 'interrupted';
+    ctx.dispatchEvent(new Event('statechange'));
     expect(winListeners.get('pointerdown')?.length).toBe(1);
     expect(winListeners.get('pointerup')?.length).toBe(1);
     expect(winListeners.get('click')?.length).toBe(1);
@@ -541,48 +549,47 @@ describe('SoundEngine silence, iOS interrupted recovery, and node disconnect hyg
     const flushAsync = () => new Promise<void>((r) => setTimeout(r, 0));
 
     // First gesture (pointerdown): resume() rejects and context remains interrupted
-    resumeBehavior = async () => {
+    ctx.resumeBehavior = async () => {
       throw new Error('NotAllowedError');
     };
-    const resumeBeforeReject = resumeCalls;
+    const resumeBeforeReject = ctx.resumeCalls;
     for (const cb of [...(winListeners.get('pointerdown') ?? [])]) cb();
     await flushAsync();
-    expect(resumeCalls).toBe(resumeBeforeReject + 1);
+    expect(ctx.resumeCalls).toBe(resumeBeforeReject + 1);
     expect(masterGain.gain.targets).toEqual([]);
     // Listeners must have been re-attached after rejection
     expect(winListeners.get('pointerup')?.length).toBe(1);
     expect(winListeners.get('click')?.length).toBe(1);
 
     // Second gesture (pointerup): resume() resolves without error but context stays interrupted -> still re-attaches
-    resumeBehavior = async () => {
+    ctx.resumeBehavior = async () => {
       // OS audio session not yet released; stays 'interrupted'
     };
     for (const cb of [...(winListeners.get('pointerup') ?? [])]) cb();
     await flushAsync();
-    expect(resumeCalls).toBe(resumeBeforeReject + 2);
+    expect(ctx.resumeCalls).toBe(resumeBeforeReject + 2);
     expect(masterGain.gain.targets).toEqual([]);
     expect(winListeners.get('click')?.length).toBe(1);
 
     // Third gesture (click): resume() succeeds -> restores masterGain to 1 and detaches listeners
-    resumeBehavior = async function (this: MockAudioContext) {
+    ctx.resumeBehavior = async function (this: MockAudioContext) {
       this.state = 'running';
     };
     for (const cb of [...(winListeners.get('click') ?? [])]) cb();
     await flushAsync();
-    expect(resumeCalls).toBe(resumeBeforeReject + 3);
+    expect(ctx.resumeCalls).toBe(resumeBeforeReject + 3);
     expect(masterGain.gain.targets.at(-1)).toBe(1);
     expect(winListeners.get('pointerdown')?.length ?? 0).toBe(0);
     expect(winListeners.get('pointerup')?.length ?? 0).toBe(0);
     expect(winListeners.get('click')?.length ?? 0).toBe(0);
     expect(winListeners.get('keydown')?.length ?? 0).toBe(0);
 
-    // 5. Tab hidden ramps masterGain to 0, returning visible restores to 1
-    docHidden = true;
-    for (const cb of docListeners.get('visibilitychange') ?? []) cb();
+    doc.hidden = true;
+    doc.dispatchEvent(new Event('visibilitychange'));
     expect(masterGain.gain.targets.at(-1)).toBe(0);
 
-    docHidden = false;
-    for (const cb of docListeners.get('visibilitychange') ?? []) cb();
+    doc.hidden = false;
+    doc.dispatchEvent(new Event('visibilitychange'));
     expect(masterGain.gain.targets.at(-1)).toBe(1);
 
     sound.dispose();

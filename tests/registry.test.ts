@@ -42,7 +42,6 @@ describe('Pokemon registry & proportions', () => {
     const pikachu = getPokemonSpec('pikachu');
     expect(pikachu.electric).toBeDefined();
     expect(pikachu.electric?.cheekAnchorsUV).toHaveLength(2);
-    expect(pikachu.audio.hasElectricStatic).toBe(true);
     expect(pikachu.secondary.topology).toBe('rear-tail');
     if (pikachu.secondary.topology === 'rear-tail') {
       expect(pikachu.secondary.variant.kind).toBe('lightning-bolt');
@@ -67,6 +66,12 @@ describe('Pokemon registry & proportions', () => {
       expect(spec.bodyCenterUV.u).toBeGreaterThan(spec.bounds.uMin);
       expect(spec.bodyCenterUV.u).toBeLessThan(spec.bounds.uMax);
       expect(spec.squishiness).toBeGreaterThan(0.5);
+      expect(spec.audio.tone).toBeGreaterThan(0);
+      expect(spec.audio.formantHz).toBeGreaterThan(0);
+      for (const note of spec.audio.voice) {
+        expect(note.every((value) => Number.isFinite(value) && value > 0)).toBe(true);
+        expect(note[3]).toBeLessThan(0.3);
+      }
 
       if (spec.secondary.topology === 'rear-tail') {
         expect(spec.secondary.tailAsset).toMatch(/^assets\/.+\.webp$/);

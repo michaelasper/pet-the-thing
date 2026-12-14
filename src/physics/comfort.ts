@@ -65,9 +65,9 @@ export class ComfortModel {
 
     // Happy micro-trills eligible above comfort > 0.55 during active stroke
     this.trillCooldown = Math.max(0, this.trillCooldown - safeDt);
-    if (input.activeStroke && this.comfort > 0.55 && this.trillCooldown <= 0) {
+    if (input.activeStroke && speed > 0.02 && this.comfort > 0.55 && this.trillCooldown <= 0) {
       this.trillPending = true;
-      this.trillCooldown = 3.8 + Math.abs(Math.cos(this.breathPhase * 11.1)) * 2.4;
+      this.trillCooldown = 4.5 + Math.abs(Math.cos(this.breathPhase * 11.1)) * 3;
     }
   }
 

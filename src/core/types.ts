@@ -114,21 +114,22 @@ export interface ElectricEffectSpec {
   };
 }
 
-export interface ShellRegionSpec {
+export interface OvalRegion {
   centerUV: Vec2;
   rx: number;
   ry: number;
+}
+
+export interface ShellRegionSpec extends OvalRegion {
   localDentFactor: number;
 }
 
+export type VoiceNote = readonly [startHz: number, bendHz: number, endHz: number, seconds: number];
+
 export interface PokemonAudioProfile {
-  purrPulseHz: number;
-  humFreq: number;
-  harmonicRatio: number;
-  chirpFreq: number;
-  foleyCutoff: number;
-  foleyQ: number;
-  hasElectricStatic: boolean;
+  tone: number;
+  formantHz: number;
+  voice: readonly [VoiceNote] | readonly [VoiceNote, VoiceNote];
 }
 
 export interface PokemonSpec {
@@ -147,6 +148,7 @@ export interface PokemonSpec {
   electric?: ElectricEffectSpec;
   squishiness: number;
   shellRegion?: ShellRegionSpec;
+  ruffRegion?: OvalRegion;
   furNapStrength: number;
   particleKind: 'sparks' | 'fluff' | 'pollen' | 'embers' | 'bubbles' | 'notes';
   fringeColor: string;

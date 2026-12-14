@@ -21,12 +21,12 @@ Starting with **Pikachu** (`default`, leftmost swatch), the selector offers six 
 
 | Order | ID | Name | Semi-Realistic Top-Down Look & Coat | Surface Material | Ear Regions | Secondary Feature Topology | Dynamic Elemental / Comfort Micro-Effect | Procedural Sound Profile |
 |---|---|---|---|---|---|---|---|---|
-| 1 (default) | `pikachu` | Pikachu | Velvety golden-yellow short fur with realistic hair grain, two warm brown dorsal stripes, subtle red cheek fur peeks, long black-tipped furred ears | `short-fur` | Dual weighted mesh ear regions (`EarRegions`) | `rear-tail` (`lightning-bolt`): semi-realistic furred zig-zag lightning tail (brown base, golden bolt) on spring chain | **Dynamic electric static arcs** crackling along tail & jumping to fingertips + cheek spark crackles + moonlight flash glow | **Dynamic electric static crackles/snaps** + soft fur-brush foley + warm sub-purr & soft electric chirp |
-| 2 | `eevee` | Eevee | Rich cinnamon-brown plush fur, ultra-fluffy cream neck ruff, tall furred fox ears | `fluffy-fur` | Dual weighted mesh ear regions (`EarRegions`) | `rear-tail` (`fluffy-brush`): semi-realistic bushy cinnamon-to-cream tail strip | Soft drifting sunlit cream fluff motes | Velvety warm low purr + airy fluffy ruff brush |
-| 3 | `bulbasaur` | Bulbasaur | Semi-realistic matte dappled teal-mint reptile/amphibian skin, darker organic spots, realistic layered green garlic-like dorsal bulb | `leaf-skin` | Small weighted mesh ear nubs (`EarRegions`) | `dorsal-bulb` (`bulb-tuft`): stubby wiggle rump + interactive ruffling dorsal leaf-bulb overlay | Sunlit drifting golden leaf-pollen motes | Warm breathy rumble + gentle botanical leaf rustle |
-| 4 | `charmander` | Charmander | Smooth warm tangerine matte-satin skin, subtle cream flank peek, rounded earless head | `smooth-warm` | `null` | `rear-tail` (`flame-tail`): semi-realistic tapered tail + live animated glowing flame tip & cushion bounce light | Rising warm embers + flickering flame glow in moonlight | Cozy hearth-crackle bed + smooth warm glide |
-| 5 | `squirtle` | Squirtle | Soft sky-blue smooth head/limbs, realistic sculpted chestnut-brown hexagonal carapace with cream rim | `shell-smooth` | `null` | `rear-tail` (`wave-curl`): semi-realistic curled sky-blue wave tail that unfurls slightly under stroke | Faint iridescent water-sheen glints on shell | Soft bubbly hum + smooth satin shell polish |
-| 6 | `jigglypuff` | Jigglypuff | Cloud-soft pastel-pink velvety plush puffball with subtle top-down front peeks of teal eyes & stubby paws, large velvety cat-like ears | `bouncy-plush` | Dual weighted mesh ear regions (`EarRegions`) | `cranial-curl` (`forehead-curl`): bouncy plush forehead curl + extra-squishy rebound | Faint dreamy floating musical-note shimmer | Gentle warm lullaby hum + soft marshmallow rub |
+| 1 (default) | `pikachu` | Pikachu | Velvety golden-yellow short fur with realistic hair grain, two warm brown dorsal stripes, subtle red cheek fur peeks, long black-tipped furred ears | `short-fur` | Dual weighted mesh ear regions (`EarRegions`) | `rear-tail` (`lightning-bolt`): semi-realistic furred zig-zag lightning tail (brown base, golden bolt) on spring chain | **Dynamic electric static arcs** crackling along tail & jumping to fingertips + cheek spark crackles + moonlight flash glow | Soft fur brush, static snaps, and a rising two-note chirp |
+| 2 | `eevee` | Eevee | Rich cinnamon-brown plush fur, ultra-fluffy cream neck ruff, tall furred fox ears | `fluffy-fur` | Dual weighted mesh ear regions (`EarRegions`) | `rear-tail` (`fluffy-brush`): semi-realistic bushy cinnamon-to-cream tail strip | Soft drifting sunlit cream fluff motes | Airy ruff brush and a brief murr |
+| 3 | `bulbasaur` | Bulbasaur | Semi-realistic matte dappled teal-mint reptile/amphibian skin, darker organic spots, realistic layered green garlic-like dorsal bulb | `leaf-skin` | Small weighted mesh ear nubs (`EarRegions`) | `dorsal-bulb` (`bulb-tuft`): stubby wiggle rump + interactive ruffling dorsal leaf-bulb overlay | Sunlit drifting golden leaf-pollen motes | Leaf crinkles and a low sigh |
+| 4 | `charmander` | Charmander | Smooth warm tangerine matte-satin skin, subtle cream flank peek, rounded earless head | `smooth-warm` | `null` | `rear-tail` (`flame-tail`): semi-realistic tapered tail + live animated glowing flame tip & cushion bounce light | Rising warm embers + flickering flame glow in moonlight | Warm glide, brief tail crackles, and a chirp |
+| 5 | `squirtle` | Squirtle | Soft sky-blue smooth head/limbs, realistic sculpted chestnut-brown hexagonal carapace with cream rim | `shell-smooth` | `null` | `rear-tail` (`wave-curl`): semi-realistic curled sky-blue wave tail that unfurls slightly under stroke | Faint iridescent water-sheen glints on shell | Hollow shell taps, satin glide, and a bubble chirp |
+| 6 | `jigglypuff` | Jigglypuff | Cloud-soft pastel-pink velvety plush puffball with subtle top-down front peeks of teal eyes & stubby paws, large velvety cat-like ears | `bouncy-plush` | Dual weighted mesh ear regions (`EarRegions`) | `cranial-curl` (`forehead-curl`): bouncy plush forehead curl + extra-squishy rebound | Faint dreamy floating musical-note shimmer | Plush puffs and a two-note lullaby |
 
 **Proportions Sliders (Size & Width/Chonk):**
 - Discrete 11-stop percentage tables matching `pet-the-cat.pages.dev`:
@@ -142,16 +142,13 @@ export interface PokemonSpec {
     ry: number;
     localDentFactor: number;     // ~0.12 (minimal local finger dent; cohesive tilt/shift instead)
   };
+  ruffRegion?: OvalRegion;       // Cream neck ruff in rest coordinates
   furNapStrength: number;        // 0 (smooth) .. 1 (fluffy)
   particleKind: 'sparks' | 'fluff' | 'pollen' | 'embers' | 'bubbles' | 'notes';
   audio: {
-    purrPulseHz: number;         // Sub-purr low-passed pulse rate (22..28 Hz)
-    humFreq: number;             // Gentle low-gain breathy harmonic hum (130..240 Hz)
-    harmonicRatio: number;       // Soft interval ratio
-    chirpFreq: number;           // Occasional soft happy micro-trill pitch (Hz)
-    foleyCutoff: number;         // Bandpass center for surface stroke noise (Hz)
-    foleyQ: number;
-    hasElectricStatic: boolean;  // Enables dynamic electrostatic crackle & snap synth for Pikachu
+    tone: number;               // Multiplier for the material frequencies
+    formantHz: number;          // Voice resonance and breath filter frequency
+    voice: readonly [VoiceNote] | readonly [VoiceNote, VoiceNote];
   };
 }
 ```
@@ -212,7 +209,7 @@ export interface InteractionSession {
      - `speedFactor = clamp(speed / 0.28, 0, 1) * (1 - 0.35 * clamp((speed - 0.85) / 1.2, 0, 1))`
      - `targetComfort = clamp(pressure * speedFactor, 0, 1)`
    - Exponential smoothing: `tau_rise = 2.4s` rising, `tau_decay = 4.8s` decaying.
-   - Thresholds: breathing deepens subtly up to `+18%`; idle contented tail swishes activate above `0.25`; happy ear micro-twitches & subtle comfort particles activate above `0.35` (particles only during active stroke); happy audio micro-trills eligible above `0.55` with `3.8–6.2s` cooldown.
+   - Thresholds: breathing deepens subtly up to `+18%`; idle contented tail swishes activate above `0.25`; happy ear micro-twitches & subtle comfort particles activate above `0.35` (particles only during active stroke); happy audio micro-trills eligible during motion above `0.55` comfort with a cooldown of 4.5 to 7.5 seconds.
 
 2. **Pikachu Dynamic Electric Static (`staticCharge ∈ [0, 1]` + Live Electric Arc Pool)**:
    - Active whenever `spec.electric` is defined (Pikachu!). Resets to `0` on species switch.
@@ -304,26 +301,30 @@ Every layout change (`ResizeObserver`) computes `StageView` across three spaces:
 
 ---
 
-## 5. Procedural Web Audio Architecture (`src/audio/soundEngine.ts`)
+## 5. Procedural Web Audio
 
-100% Web Audio API — zero external audio files, smooth zero-click parameter updates.
+`SoundEngine` owns the browser context. The sound button starts muted. Its click handler creates or resumes the context and ignores concurrent toggles. Hiding the tab releases the stroke and fades the master gain to zero. A visible, running context fades back to unity. After suspension or an iOS `interrupted` event, the engine retries on `pointerdown`, `pointerup`, `click`, or `keydown` until the context runs again.
 
-- **Gesture Compliance, Tab-Return Restore & Safari `'interrupted'` Recovery**:
-  - `AudioContext` created/resumed only on user click/tap of `#sound` (`aria-checked="false"` default) with concurrent-tap guard (`toggling` lock).
-  - On `document.hidden`, ramps `masterGain` to `0` (`setTargetAtTime(0, now, 0.025)`).
-  - Whenever `enabled && !document.hidden && ctx.state === 'running'` (including tab return on desktop AND immediately after `ctx.resume()` resolves on iOS Safari), ramps `masterGain` smoothly back to `1.0` (`setTargetAtTime(1, now, 0.04)`). If `ctx.state` is `'suspended'` or `'interrupted'` on visibility return, retries `ctx.resume()` and attaches a one-shot `pointerdown`/`keydown` listener to resume and restore `masterGain` on the next gesture.
-- **Zero-Click Parameter Smoothing**:
-  - All continuous `AudioParam`s (`masterGain`, `foleyGain`, `foleyRate`, `foleyFilter.frequency`, `foleyFilter.Q`, `purrGain`, `humOsc.frequency`, `harmonicOsc.frequency`, `coronaGain`) update strictly via `setTargetAtTime`.
-  - Stroke speed decays smoothly to `0` every `rAF` frame so foley and electric crackles silence immediately when the hand stops moving.
-- **Three Coupled Procedural Audio Layers**:
-  1. **Surface Petting Foley**: `5.0s` seamless equal-power crossfaded pink-noise buffer through a species-tuned bandpass filter (`foleyCutoff`, `foleyQ`), modulated by stroke speed and pressure.
-  2. **Warm Comfort Purr / Species Hum & Micro-Trills**:
-     - Low-passed (`~260 Hz`) pink-noise sub-purr pulsed at `purrPulseHz` (`22–28 Hz`) and breathing `airflow` (audible on phone/laptop speakers, zero harsh AM sideband buzz).
-     - Subtle low-gain (`<= 0.14`) breathy harmonic hum (`humFreq` & `humFreq * harmonicRatio`) with slow `±1.2%` pitch drift.
-     - Occasional happy micro-trill (`140–220ms` soft sine glide around `chirpFreq`, `3.8–6.2s` cooldown when `comfort > 0.55` and actively stroking).
-  3. **Pikachu Dynamic Electric Static Crackle & Snap Synth (`audio.hasElectricStatic === true`)**:
-     - **Stochastic Electrostatic Crackle Bursts**: Driven dynamically by `staticCharge`, stroke velocity, and tail/cheek proximity! Spawns crisp short (`3–14ms`) high-passed (`2.4–6.5 kHz`) filtered noise snaps + rapid resonant tiny spark pops (`3.0–5.8 kHz` decaying sine pings at low pleasant volume `0.03–0.11`), producing authentic, cozy-fizzy static-electricity crackles when brushing Pikachu's fur and especially when stroking near Pikachu's lightning tail!
-     - **Subtle Electric Corona Shimmer**: Very quiet, warm `120 Hz` + `240 Hz` soft filtered buzz bed (`<= 0.035` peak) that fades in only at high `staticCharge > 0.45` while actively stroking Pikachu's tail, and fades smoothly to `0` on release.
+`StrokeSynth` uses the same Web Audio graph for live and offline rendering. It loads no audio files. Two five-second noise loops provide pink noise for warmth and irregular grains for fine detail. Each has its own bandpass filter, gain, playback rate, and stereo position. `setTargetAtTime` smooths the changes as the hand accelerates, reverses, or crosses materials. A low-pass filter and a soft ceiling limit the final mix.
+
+### Contact and motion
+
+`resolveSurfaceZone` maps the hand pad back through `invertProportions` and corrects for local displacement with `mesh.sampleMesh`. Tail contact takes priority over the body. Pressure controls loudness. Releasing the hand or slowing to `speed <= 0.012` fades both loops to zero. Only active motion above `0.02` can start a short sound. Comfort and residual charge cannot sustain audio.
+
+| Contact | Sound during motion |
+|---|---|
+| Pikachu's fur, cheeks, and tail | Short fur has a soft brushing sound. Electric arc events add high-pass noise snaps. Cheeks and the lightning tail get brighter pairs or triplets, 8 to 28 ms apart. |
+| Eevee's back, ruff, and tail | The back uses short fur. The cream ruff and tail use lower bands and slower tufts of air. |
+| Bulbasaur's skin and bulb | The matte skin gives way to clusters of leaf crinkles and a brief 220 Hz thump inside the bulb. |
+| Charmander's skin and tail | The warm skin has a soft grain. The tail adds tiny ember pops and a low flutter. |
+| Squirtle's head, limbs, wave tail, and shell | Smooth skin contrasts with a brighter shell glide. The shell model has a central hexagon and six outer plates. Crossings and reversals excite short 340 and 890 Hz modes. |
+| Jigglypuff's body and curl | The plush rub adds a soft puff on reversals. |
+
+`ComfortModel` queues an occasional voice only during motion above `0.55` comfort. The cooldown lasts 4.5 to 7.5 seconds. Each species has one or two `VoiceNote` contours. A note gives the start, bend, and end frequencies in Hz and the duration in seconds. A filtered harmonic glide follows the contour over a breath envelope. Every oscillator has a stop time. Each one-shot disconnects its source, filter, and gain on `ended`.
+
+### Acoustic verification
+
+Run `npm run dev` and open `/scripts/measure-audio.html` in Chrome. The page renders five seeded trials at 48 kHz with `OfflineAudioContext`. It checks silence, peak level, coherent 120 and 240 Hz energy, and material contrasts against paired controls. `document.body.dataset.done` reports `passed` or `failed` when the JSON results are ready.
 
 ---
 
@@ -371,6 +372,7 @@ pet-the-thing/
 │       ├── squirtle-body.webp / squirtle-tail.webp / squirtle-swatch.webp
 │       └── jigglypuff-body.webp / jigglypuff-swatch.webp
 ├── scripts/
+│   ├── measure-audio.html           # OfflineAudioContext checks
 │   └── matte_assets.py              # Reproducible alpha-matting, nail masks & WebP optimization
 ├── src/
 │   ├── main.ts
@@ -379,11 +381,14 @@ pet-the-thing/
 │   ├── pokemon/ (registry.ts, assets.ts, particles.ts)
 │   ├── physics/ (bodyMesh.ts, tailPhysics.ts, comfort.ts, electric.ts)
 │   ├── render/ (meshRenderer.ts, tailRenderer.ts, handRenderer.ts, electricRenderer.ts, moonlight.ts, stageRenderer.ts)
-│   └── audio/ (soundEngine.ts)
+│   └── audio/ (soundEngine.ts, strokeSynth.ts, surfaceZone.ts, texture.ts)
 └── tests/
     ├── interaction.test.ts
     ├── physics.test.ts
-    └── registry.test.ts
+    ├── registry.test.ts
+    ├── render-audio.test.ts
+    ├── surface-zone.test.ts
+    └── switch-assets.test.ts
 ```
 
 ### GitHub Pages Deployment Configuration

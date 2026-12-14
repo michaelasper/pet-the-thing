@@ -53,6 +53,7 @@ export class ElectricField {
   flashGlow = 0;
   auraPulse = 0;
   tailProximity = 0;
+  cheekProximity = 0;
 
   readonly arcs: ElectricArc[] = Array.from({ length: MAX_ELECTRIC_ARCS }, () => ({
     active: false,
@@ -88,6 +89,7 @@ export class ElectricField {
     this.flashGlow = 0;
     this.auraPulse = 0;
     this.tailProximity = 0;
+    this.cheekProximity = 0;
     this.arcCooldown = 0.08;
     this.cheekCooldown = 0.24;
     this.crackleQueue.length = 0;
@@ -245,6 +247,7 @@ export class ElectricField {
       : clamp(1 - nearTailDist / 0.16, 0, 1);
     const cheekProx = clamp(1 - nearCheekDist / 0.11, 0, 1);
     this.tailProximity = tailProx;
+    this.cheekProximity = cheekProx;
 
     // Triboelectric charge buildup proportional to active motion (1.8x boost on tail or cheek proximity)
     let targetCharge = 0;

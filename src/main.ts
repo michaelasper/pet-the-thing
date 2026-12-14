@@ -1,4 +1,5 @@
 import { SoundEngine } from './audio/soundEngine';
+import { resolveSurfaceZone, shellScute } from './audio/surfaceZone';
 import {
   createSession,
   handleBlur,
@@ -531,7 +532,7 @@ function main(): void {
 
   // Sound toggle (gesture-unlocked Web Audio)
   bindTapButton(soundBtn, () => {
-    void sound.toggle(switcher.spec).then((enabled) => {
+    void sound.toggle().then((enabled) => {
       soundBtn.setAttribute('aria-checked', String(enabled));
       announce(enabled ? 'Audio enabled.' : 'Audio muted.');
     });
@@ -824,15 +825,19 @@ function main(): void {
         reducedMotion
       );
 
-      // 6. Update procedural Web Audio (foley + sub-purr + Pikachu electric static crackles!)
+      const zone = activeStroke && currentPad && sound.isEnabled
+        ? resolveSurfaceZone(spec, currentPad, strokingTail, mesh, proportions)
+        : null;
       sound.update(dt, {
         spec,
         activeStroke,
-        strokingTail,
+        zone,
+        scute: zone === 'shell' && currentPad ? shellScute(spec, currentPad, mesh, proportions) : null,
+        velocity: { u: strokeVelU, v: strokeVelV },
         pressure: handPressure,
         speed: smoothedSpeed,
         comfort: comfort.comfort,
-        airflow: comfort.airflow,
+        cheekProximity: electric.cheekProximity,
         staticCharge: electric.staticCharge,
         trillTriggered: comfort.consumeTrill(),
         crackles: electric.drainCrackles(),
