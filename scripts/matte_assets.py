@@ -348,7 +348,6 @@ def main() -> None:
 
     Path("/tmp/assets-meta.json").write_text(json.dumps(metadata, indent=2))
 
-    # 4. Preview the same decals used in the game.
     decals = manicures.generate()
     cell_w, cell_h = 640, 395
     sheet = Image.new("RGB", (cell_w * 2, cell_h * 2), (251, 245, 236))

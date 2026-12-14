@@ -1,5 +1,3 @@
-"""Paint the Dainty nail sheet. Run: uv run --with pillow python scripts/manicures.py"""
-
 import json
 from pathlib import Path
 
@@ -129,7 +127,6 @@ def star(d, _grip):
     d.circle((42, 93), 9, WHITE)
 
 
-# Solid gel, flower center, middle and ring designs on their own base coats.
 SETS = {
     'pikachu':    (BUTTER, '#f99314', (peeking_face, BLUSH), (lightning_tail, BLUSH)),
     'eevee':      ('#ca8050', '#894329', (paw, '#ffdeb0'), (chevron, BLUSH)),

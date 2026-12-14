@@ -1,5 +1,3 @@
-"""Check the shipped artwork with uv run --with pillow python tests/test_manicures.py."""
-
 import json
 from pathlib import Path
 import unittest

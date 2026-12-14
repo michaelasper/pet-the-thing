@@ -205,7 +205,6 @@ describe('AssetStore rejected-promise eviction and retry recovery', () => {
     const pikachu = getPokemonSpec('pikachu');
     const eevee = getPokemonSpec('eevee');
 
-    // 1. loadScene: first load rejects, retry re-fetches and caches
     await expect(store.loadScene('grass')).rejects.toThrow('Failed to load image');
     expect(store.getCachedScene('grass')).toBeUndefined();
     const grassImg = await store.loadScene('grass');
@@ -215,7 +214,6 @@ describe('AssetStore rejected-promise eviction and retry recovery', () => {
     expect(await store.loadScene('grass')).toBe(grassImg);
     expect(requestCounts.get('./assets/grass.webp')).toBe(2);
 
-    // 2. loadHandImages (classic): fails on grip asset, evicts promise, retry succeeds
     await expect(store.loadHandImages('classic', pikachu)).rejects.toThrow('Failed to load image');
     expect(store.getCachedHandImages('classic', pikachu)).toBeNull();
     const classicHands = await store.loadHandImages('classic', pikachu);
@@ -223,7 +221,6 @@ describe('AssetStore rejected-promise eviction and retry recovery', () => {
     expect(requestCounts.get('./assets/hand-grip.webp')).toBe(2);
     expect(requestCounts.has('./assets/hand-feminine-manicures.webp')).toBe(false);
 
-    // 3. loadHandImages (feminine): fails on manicure sheet, evicts promise, retry succeeds
     await expect(store.loadHandImages('feminine', pikachu)).rejects.toThrow('Failed to load image');
     expect(store.getCachedHandImages('feminine', pikachu)).toBeNull();
     const feminineHands = await store.loadHandImages('feminine', pikachu);
@@ -232,7 +229,6 @@ describe('AssetStore rejected-promise eviction and retry recovery', () => {
     expect(store.getCachedHandImages('feminine', pikachu)).toEqual(feminineHands);
     expect(requestCounts.get('./assets/hand-feminine-manicures.webp')).toBe(2);
 
-    // 4. loadSpecies: fails on tail asset, evicts promise, retry succeeds and caches bundle
     await expect(store.loadSpecies(eevee)).rejects.toThrow('Failed to load image');
     expect(store.getCachedSpecies('eevee')).toBeUndefined();
     const eeveeBundle = await store.loadSpecies(eevee);
