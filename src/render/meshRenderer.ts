@@ -35,8 +35,12 @@ varying vec2 v_uv;
 varying float v_shade;
 void main() {
   vec4 tex = texture2D(u_tex, v_uv);
-  vec3 lit = clamp(tex.rgb + vec3(v_shade) * tex.a, vec3(0.0), vec3(tex.a));
-  gl_FragColor = vec4(lit, tex.a);
+  if (tex.a < 0.04) discard;
+  float cleanA = smoothstep(0.04, 0.20, tex.a) * tex.a / max(tex.a, 0.0001);
+  float finalA = min(tex.a, cleanA);
+  vec3 baseRgb = tex.rgb * (finalA / max(tex.a, 0.0001));
+  vec3 lit = clamp(baseRgb + vec3(v_shade) * finalA, vec3(0.0), vec3(finalA));
+  gl_FragColor = vec4(lit, finalA);
 }
 `;
 
@@ -231,7 +235,7 @@ export class WebGLMeshRenderer implements MeshRenderTarget {
   private aUv = -1;
   private aShade = -1;
   private uTex: WebGLUniformLocation | null = null;
-  private readonly textures = new Map<string, WebGLTexture>();
+  private readonly textures = new Map<HTMLImageElement, WebGLTexture>();
   private readonly interleavedPos = new Float32Array(MESH_VERTEX_COUNT * 2);
   private readonly interleavedUv = new Float32Array(MESH_VERTEX_COUNT * 2);
   private uvUploaded = false;
@@ -323,10 +327,10 @@ export class WebGLMeshRenderer implements MeshRenderTarget {
     return true;
   }
 
-  private getOrUploadTexture(key: string, img: HTMLImageElement): WebGLTexture | null {
+  private getOrUploadTexture(img: HTMLImageElement): WebGLTexture | null {
     const gl = this.gl;
     if (!gl) return null;
-    const existing = this.textures.get(key);
+    const existing = this.textures.get(img);
     if (existing) return existing;
 
     const tex = gl.createTexture();
@@ -338,7 +342,7 @@ export class WebGLMeshRenderer implements MeshRenderTarget {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-    this.textures.set(key, tex);
+    this.textures.set(img, tex);
     return tex;
   }
 
@@ -400,7 +404,7 @@ export class WebGLMeshRenderer implements MeshRenderTarget {
     gl.enableVertexAttribArray(this.aShade);
     gl.vertexAttribPointer(this.aShade, 1, gl.FLOAT, false, 0, 0);
 
-    const tex = this.getOrUploadTexture(speciesKey, bodyImage);
+    const tex = this.getOrUploadTexture(bodyImage);
     if (!tex) return this.canvas;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);

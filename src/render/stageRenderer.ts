@@ -217,7 +217,7 @@ export class StageRenderer {
 
     // Pre-render deformable body mesh (used for both Layer 2 cast shadow & Layer 4 body)
     const bodyCanvas = this.meshRenderer.renderBody(
-      spec.id,
+      speciesAssets.id,
       speciesAssets.body,
       mesh,
       speciesAssets.quadMask,
