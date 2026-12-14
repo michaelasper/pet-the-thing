@@ -90,7 +90,6 @@ function measure(buffer) {
     }
     levels.push(energy);
     sum += energy;
-    // Sample the spectrum every 100 ms on long holds. Check energy and edges throughout.
     if (samples.length <= rate * 6 || i % (rate / 10) === 0) {
       for (let b = 1; b < bins.length; b++) bins[b] += power(block, 50 * b);
     }

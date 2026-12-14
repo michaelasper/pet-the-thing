@@ -182,7 +182,6 @@ export class StrokeSynth {
     this.scute = null;
     this.nextAccent = 0;
     this.brush.release(now, 0.012);
-    // Mute queued sparks too, even if a new contact begins before they start.
     for (const { gain } of this.accents) {
       gain.setValueAtTime(1, now);
       gain.linearRampToValueAtTime(0, now + 0.008);

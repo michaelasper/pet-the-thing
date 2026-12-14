@@ -9,7 +9,7 @@ async function recording(ctx: BaseAudioContext, file: string): Promise<AudioBuff
     const response = await fetch(`./assets/${file}.mp3`);
     if (response.ok) return await ctx.decodeAudioData(await response.arrayBuffer());
   } catch {
-    // A missing recording silences only its own layers.
+    return undefined;
   }
 }
 
@@ -18,7 +18,6 @@ function splice(buffer: AudioBuffer, from: number, to: number): Clip {
   const first = Math.round(from * rate);
   const last = Math.round(to * rate);
   const data = buffer.getChannelData(0);
-  // Meet the first sample via its own decoded pre-roll, not a second lossy copy.
   const fade = Math.round(0.04 * rate);
   for (let i = 0; i < fade; i++) {
     const angle = (Math.PI / 2) * i / (fade - 1);
@@ -106,7 +105,6 @@ export class TextureLayer {
     };
     this.cleanups.add(disconnect);
     source.onended = disconnect;
-    // Repeated passes across a boundary should not retrigger the same first tick.
     const offset = this.kind === 'brush' ? now % (clip.end - clip.start) : 0;
     source.start(now, clip.start + offset);
     return { clip, source, gain: volume.gain, rate, playing: false };

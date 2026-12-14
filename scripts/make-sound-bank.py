@@ -13,7 +13,7 @@ from scipy.signal import butter, sosfilt
 
 ROOT = Path(__file__).resolve().parents[1]
 RATE = 24000
-PAD = 0.1  # live sound either side of the cut for MP3 priming and the loop splice
+PAD = 0.1
 VOICE = 11
 RUB = 3
 TAU = 2 * np.pi
@@ -29,7 +29,6 @@ def air(n, low, high):
 
 
 def drift(n, hz):
-    # Random, smoothly joined control points. Never lock onto a modulation rate.
     x = np.arange(n) * hz / RATE
     return np.interp(x, np.arange(int(x[-1]) + 2), rng.uniform(-1, 1, int(x[-1]) + 2))
 
@@ -92,7 +91,6 @@ def frog(n):
         sac, t = event(y, at, duration)
         hz = rng.uniform(125, 165) * (1.24 - .33 * np.sin(np.pi * t) + .29 * t ** 3)
         throat = folds(hz, 5.5)
-        # Open the vowel midway through a cluster, then close it sharply on the upturn.
         open_vowel = swell(t, .65)
         vowel = throat + .75 * open_vowel * sosfilt(butter(2, [365, 730], 'bandpass', fs=RATE, output='sos'), throat)
         flutter = TAU * pulses / t.size * np.cumsum(1.3 - .55 * t + .23 * drift(t.size, 27))
@@ -187,7 +185,6 @@ def slick(n):
 
 def shell(n):
     grit = air(n, 650, 3480) * (1 + .37 * drift(n, 160))
-    # The continuous scrape excites two short woody resonances, even within one plate.
     for hz, strength in [(525, .77), (1170, .57)]:
         mode = butter(2, [hz * .91, hz * 1.09], 'bandpass', fs=RATE, output='sos')
         grit += strength * unit(sosfilt(mode, grit))
