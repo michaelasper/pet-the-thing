@@ -830,12 +830,12 @@ function main(): void {
       const zone = activeStroke && currentPad && sound.isEnabled
         ? resolveSurfaceZone(spec, currentPad, strokingTail, mesh, proportions)
         : null;
-      sound.update(dt, {
+      sound.update({
         spec,
-        activeStroke,
+        mode: m.kind,
+        airflow: comfort.airflow,
         zone,
         scute: zone === 'shell' && currentPad ? shellScute(spec, currentPad, mesh, proportions) : null,
-        velocity: { u: strokeVelU, v: strokeVelV },
         pressure: handPressure,
         speed: smoothedSpeed,
         comfort: comfort.comfort,

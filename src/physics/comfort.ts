@@ -67,7 +67,7 @@ export class ComfortModel {
     this.trillCooldown = Math.max(0, this.trillCooldown - safeDt);
     if (input.activeStroke && speed > 0.02 && this.comfort > 0.55 && this.trillCooldown <= 0) {
       this.trillPending = true;
-      this.trillCooldown = 4.5 + Math.abs(Math.cos(this.breathPhase * 11.1)) * 3;
+      this.trillCooldown = 5 + Math.abs(Math.cos(this.breathPhase * 11.1)) * 3;
     }
   }
 

@@ -1,53 +1,58 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Stroke acoustics</title>
+<base href="../">
+<link rel="icon" href="data:,">
+<title>Contact acoustics</title>
 <pre>Rendering 48 kHz Web Audio samples…</pre>
 <script type="module">
 import { StrokeSynth } from '../src/audio/strokeSynth.ts';
+import { loadTextures } from '../src/audio/texture.ts';
 import { getPokemonSpec } from '../src/pokemon/registry.ts';
 
 const rate = 48000;
-const frames = 120;
+const contactSeconds = 2;
 const scenarios = {
-  stationary: ['pikachu', 'electric-tail'], withdrawn: ['pikachu', 'electric-tail'],
-  tail: ['pikachu', 'electric-tail'], noSparks: ['pikachu', 'electric-tail'],
-  shell: ['squirtle', 'shell'], singlePlate: ['squirtle', 'shell'], head: ['squirtle', 'smooth-skin'],
-  bulb: ['bulbasaur', 'bulb-leaf'], skin: ['bulbasaur', 'smooth-skin'],
+  rest: ['pikachu', null, 'rest'],
+  withdrawn: ['pikachu', 'electric-tail', 'withdraw'],
+  away: ['pikachu', 'electric-tail', 'away'],
+  mixed: ['pikachu', 'electric-tail', 'stroke-tail'],
+  stationary: ['pikachu', 'electric-tail', 'stroke-tail'],
+  fur: ['pikachu', 'short-fur'],
+  tail: ['pikachu', 'electric-tail', 'stroke-tail'],
+  head: ['squirtle', 'smooth-skin'],
+  shell: ['squirtle', 'shell'],
+  singlePlate: ['squirtle', 'shell'],
+  skin: ['bulbasaur', 'smooth-skin'],
+  bulb: ['bulbasaur', 'bulb-leaf'],
 };
 
-async function render(name, seed) {
-  const [id, zone] = scenarios[name];
+function render(name, textures, seed) {
+  const [id, zone, mode = 'stroke-body'] = scenarios[name];
   const spec = getPokemonSpec(id);
-  const ctx = new OfflineAudioContext(2, rate * 2.5, rate);
-  const master = ctx.createGain();
-  master.gain.setValueAtTime(0, 0);
-  master.gain.setTargetAtTime(1, 0, 0.04);
-  master.connect(ctx.destination);
+  const ctx = new OfflineAudioContext(1, rate * (contactSeconds + 4), rate);
   const random = Math.random;
-  // Paired trials use the same noise realization for each material and its control.
   Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
   try {
-    const synth = new StrokeSynth(master);
-    for (let i = 0; i < frames; i++) {
-      const speed = name === 'stationary' ? 0 : 0.35;
-      synth.update(1 / 60, {
-        spec, zone, speed, activeStroke: name !== 'withdrawn', pressure: 0.9,
-        velocity: { u: speed, v: 0 }, comfort: 0.9, staticCharge: 0.95, cheekProximity: 0,
-        scute: name === 'shell' ? Math.floor(i / 12) % 3 : null,
-        trillTriggered: (name === 'stationary' || name === 'withdrawn') && i === 30,
-        crackles: name !== 'noSparks' && i % 8 === 0
+    const synth = new StrokeSynth(ctx.destination, textures);
+    for (let i = 0; i < contactSeconds * 60; i++) {
+      const plate = name === 'shell' ? Math.floor(i / 12) % 3 : 0;
+      synth.update({
+        spec, zone, mode, speed: name === 'stationary' ? 0 : 0.35, pressure: 0.9,
+        airflow: 0.5 + 0.5 * Math.sin(i / 60 * 1.55), comfort: 0.9,
+        staticCharge: 0.95, cheekProximity: 0,
+        scute: zone === 'shell' ? plate : null,
+        trillTriggered: (mode === 'withdraw' || mode === 'away' || name === 'stationary') && i === 30,
+        crackles: zone === 'electric-tail' && i % 8 === 0
           ? [{ intensity: 0.9, nearTail: true, pitchJitter: 0.4 }] : [],
       }, i / 60);
     }
-    synth.release(2);
-    return await ctx.startRendering();
+    synth.release(contactSeconds);
   } finally {
     Math.random = random;
   }
+  return ctx.startRendering();
 }
 
-// Goertzel power at a single frequency. A full two-second projection separates
-// coherent mains tones from the broadband energy in the short-window spectrum.
 function power(samples, hz) {
   const coeff = 2 * Math.cos(2 * Math.PI * hz / rate);
   let a = 0, b = 0;
@@ -60,21 +65,18 @@ function power(samples, hz) {
 }
 
 function measure(buffer) {
-  const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
-  const samples = new Float32Array(rate * 2);
+  const data = buffer.getChannelData(0);
+  const settled = data.subarray((contactSeconds + 3.65) * rate);
+  if (settled.some(x => x !== 0)) throw Error('Nonzero release tail');
+  const samples = data.subarray(0, contactSeconds * rate);
   let peak = 0, sum = 0;
-  for (let i = 0; i < buffer.length; i++) {
-    peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
-    if (i >= 2.35 * rate && (left[i] || right[i])) throw Error('Nonzero release tail');
-    if (i >= samples.length) continue;
-    samples[i] = (left[i] + right[i]) / 2;
-    sum += samples[i] ** 2;
-  }
+  for (const x of data) peak = Math.max(peak, Math.abs(x));
   if (!Number.isFinite(peak) || peak >= 1) throw Error('Invalid or clipped sample');
   if (!peak) return { rms: 0, peak };
+  for (const x of samples) sum += x * x;
   const rms = Math.sqrt(sum / samples.length);
   const toneDb = hz => 10 * Math.log10(2 * power(samples, hz) / (sum * samples.length));
-  let total = 0, moment = 0, crisp = 0, modal = 0;
+  let total = 0, moment = 0, warm = 0, mid = 0, mud = 0, air = 0, modal = 0;
   const block = new Float32Array(rate / 50);
   for (let i = 0; i < samples.length; i += block.length) {
     for (let j = 0; j < block.length; j++) {
@@ -84,8 +86,11 @@ function measure(buffer) {
       const p = power(block, hz);
       total += p;
       moment += hz * p;
-      if (hz >= 2000 && hz <= 5000) crisp += p;
-      if (hz >= 300 && hz <= 400) modal += p;
+      if (hz < 600) warm += p;
+      if (hz >= 250 && hz < 1000) mid += p;
+      if (hz >= 300 && hz < 800) mud += p;
+      if (hz >= 1000 && hz < 6000) air += p;
+      if (hz === 250 || hz === 550) modal += p;
     }
   }
   const edges = [];
@@ -96,7 +101,9 @@ function measure(buffer) {
   }
   edges.sort((a, b) => a - b);
   return {
-    rms, peak, centroidHz: moment / total, crispPct: 100 * crisp / total, modalPct: 100 * modal / total,
+    rms, peak, centroidHz: moment / total, warmPct: 100 * warm / total, midPct: 100 * mid / total,
+    mudPct: 100 * mud / total, airPct: 100 * air / total, modalPct: 100 * modal / total,
+    crestDb: 20 * Math.log10(peak / rms),
     edgeDb: 10 * Math.log10(edges.at(-1) / edges[edges.length / 2]),
     tone120Db: toneDb(120), tone240Db: toneDb(240),
   };
@@ -104,20 +111,32 @@ function measure(buffer) {
 
 const runs = [];
 try {
+  const ctx = new OfflineAudioContext(1, 1, rate);
+  const textures = await loadTextures(ctx);
+  if (textures.purr.duration < 11.77 || textures.fur.duration < 2.32) throw Error('Missing MP3 recording');
+  const brush = { ...textures, purr: ctx.createBuffer(1, rate, rate) };
   for (let seed = 1; seed <= 5; seed++) {
     const trial = {};
-    for (const name of Object.keys(scenarios)) trial[name] = measure(await render(name, seed));
+    for (const name of Object.keys(scenarios)) {
+      const fullMix = ['rest', 'withdrawn', 'away', 'mixed'].includes(name);
+      trial[name] = measure(await render(name, fullMix ? textures : brush, seed));
+    }
     runs.push(trial);
   }
-  for (const { stationary, withdrawn, tail, noSparks, shell, singlePlate, head, bulb, skin } of runs) {
-    if (stationary.peak || withdrawn.peak) throw Error('Not silent at rest');
-    if (!(tail.tone120Db < -25 && tail.tone240Db < -25 && tail.edgeDb > noSparks.edgeDb + 3)) {
-      throw Error('Expected transient static without a persistent mains tone');
+  for (const { rest, withdrawn, away, mixed, stationary, fur, tail, head, shell, singlePlate, skin, bulb } of runs) {
+    if (withdrawn.peak || away.peak || stationary.peak) throw Error('Unexpected sound without contact or brush motion');
+    if (!(rest.rms >= 0.004 && rest.rms <= 0.015 && rest.warmPct > 99 && mixed.rms > rest.rms)) {
+      throw Error('Expected a quiet, warm purr that swells on contact');
     }
-    if (!(shell.centroidHz > head.centroidHz && shell.modalPct > singlePlate.modalPct)) {
+    if (!(fur.midPct < 25 && fur.mudPct < 15 && fur.airPct > 65)) throw Error('Muddy fur');
+    if (!(tail.rms > fur.rms && tail.tone120Db < -25 && tail.tone240Db < -25)) {
+      throw Error('Expected static without a persistent mains tone');
+    }
+    if (!(tail.edgeDb < fur.edgeDb + 4 && bulb.edgeDb < fur.edgeDb + 4)) throw Error('Sharp transients');
+    if (!(singlePlate.centroidHz > head.centroidHz && shell.modalPct > singlePlate.modalPct)) {
       throw Error('Missing shell polish or seam resonance');
     }
-    if (!(bulb.crispPct > 2 * skin.crispPct)) throw Error('Missing leaf rustle');
+    if (!(bulb.airPct > skin.airPct && bulb.centroidHz > skin.centroidHz)) throw Error('Missing leaf rustle');
   }
   document.body.dataset.done = 'passed';
 } catch (error) {

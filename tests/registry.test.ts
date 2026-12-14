@@ -66,8 +66,14 @@ describe('Pokemon registry & proportions', () => {
       expect(spec.bodyCenterUV.u).toBeGreaterThan(spec.bounds.uMin);
       expect(spec.bodyCenterUV.u).toBeLessThan(spec.bounds.uMax);
       expect(spec.squishiness).toBeGreaterThan(0.5);
-      expect(spec.audio.tone).toBeGreaterThan(0);
-      expect(spec.audio.formantHz).toBeGreaterThan(0);
+      const { purr, body, formantHz } = spec.audio;
+      expect(purr[0]).toBeGreaterThan(0);
+      expect(purr[1]).toBeGreaterThan(0);
+      expect(purr[1]).toBeLessThan(650);
+      expect(body[0]).toBeGreaterThan(0);
+      expect(body[1]).toBeGreaterThan(purr[1]);
+      expect(formantHz).toBeGreaterThanOrEqual(950);
+      expect(formantHz).toBeLessThanOrEqual(1500);
       for (const note of spec.audio.voice) {
         expect(note.every((value) => Number.isFinite(value) && value > 0)).toBe(true);
         expect(note[3]).toBeLessThan(0.3);
