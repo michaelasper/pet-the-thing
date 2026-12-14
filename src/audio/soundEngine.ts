@@ -101,6 +101,21 @@ export class SoundEngine {
     }).catch(() => {});
   };
 
+  private readonly onAudioStateChange = () => {
+    if (!this.ctx || !this.masterGain) return;
+    const state = this.ctx.state as string;
+    if (state === 'running') {
+      this.detachGestureResume();
+      this.restoreMasterGainIfRunning();
+    } else if (
+      (state === 'suspended' || state === 'interrupted') &&
+      this.enabled &&
+      !document.hidden
+    ) {
+      this.attachGestureResume();
+    }
+  };
+
   constructor() {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this.onVisibilityChange);
@@ -285,6 +300,7 @@ export class SoundEngine {
     this.harmonicOsc = harmonicOsc;
     this.humGain = humGain;
     this.coronaGain = coronaGain;
+    ctx.addEventListener?.('statechange', this.onAudioStateChange);
 
     return true;
   }
@@ -332,6 +348,10 @@ export class SoundEngine {
 
     osc.connect(gain);
     gain.connect(this.masterGain);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 0.21);
   }
@@ -369,6 +389,11 @@ export class SoundEngine {
     noiseSrc.connect(hp);
     hp.connect(nGain);
     nGain.connect(this.masterGain);
+    noiseSrc.onended = () => {
+      noiseSrc.disconnect();
+      hp.disconnect();
+      nGain.disconnect();
+    };
     noiseSrc.start(now);
     noiseSrc.stop(now + snapDur + 0.004);
 
@@ -386,6 +411,10 @@ export class SoundEngine {
 
     ping.connect(pGain);
     pGain.connect(this.masterGain);
+    ping.onended = () => {
+      ping.disconnect();
+      pGain.disconnect();
+    };
     ping.start(now);
     ping.stop(now + 0.02);
   }
@@ -396,12 +425,21 @@ export class SoundEngine {
 
     const now = this.ctx.currentTime;
     const { spec } = input;
-    this.driftPhase = (this.driftPhase + dt * 0.45) % (Math.PI * 2);
+    const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.1) : 0;
+    const safeSpeed = Number.isFinite(input.speed) ? Math.max(0, input.speed) : 0;
+    const safePressure = Number.isFinite(input.pressure) ? clamp(input.pressure, 0, 1) : 0;
+    const safeComfort = Number.isFinite(input.comfort) ? clamp(input.comfort, 0, 1) : 0;
+    const safeAirflow = Number.isFinite(input.airflow) ? clamp(input.airflow, 0, 1) : 0.5;
+    const safeStaticCharge = Number.isFinite(input.staticCharge)
+      ? clamp(input.staticCharge, 0, 1)
+      : 0;
+
+    this.driftPhase = (this.driftPhase + safeDt * 0.45) % (Math.PI * 2);
     const drift = 1 + Math.sin(this.driftPhase) * 0.012;
 
     // 1. Surface petting foley (silences smoothly when stationary)
-    const speedNorm = input.activeStroke ? clamp(input.speed / 0.35, 0, 1) : 0;
-    const foleyTarget = speedNorm * clamp(input.pressure, 0, 1) * 0.24;
+    const speedNorm = input.activeStroke ? clamp(safeSpeed / 0.35, 0, 1) : 0;
+    const foleyTarget = speedNorm * safePressure * 0.24;
     this.foleyGain?.gain.setTargetAtTime(foleyTarget, now, 0.045);
     this.foleyFilter?.frequency.setTargetAtTime(
       spec.audio.foleyCutoff * (0.85 + speedNorm * 0.4),
@@ -413,13 +451,13 @@ export class SoundEngine {
 
     // 2. Warm sub-purr + soft drifted harmonic hum
     const purrTarget =
-      input.comfort > 0.04
-        ? clamp(input.comfort * 0.22 * (0.72 + 0.28 * input.airflow), 0, 0.24)
+      safeComfort > 0.04
+        ? clamp(safeComfort * 0.22 * (0.72 + 0.28 * safeAirflow), 0, 0.24)
         : 0;
     this.purrMasterGain?.gain.setTargetAtTime(purrTarget, now, 0.14);
     this.purrLfo?.frequency.setTargetAtTime(spec.audio.purrPulseHz, now, 0.12);
 
-    const humTarget = clamp(input.comfort * 0.085, 0, 0.12);
+    const humTarget = clamp(safeComfort * 0.085, 0, 0.12);
     this.humGain?.gain.setTargetAtTime(humTarget, now, 0.16);
     this.humOsc?.frequency.setTargetAtTime(spec.audio.humFreq * drift, now, 0.12);
     this.harmonicOsc?.frequency.setTargetAtTime(
@@ -434,14 +472,17 @@ export class SoundEngine {
 
     // 3. Pikachu dynamic electric static crackles & corona shimmer
     if (spec.audio.hasElectricStatic) {
+      const activeMotion = input.activeStroke && safeSpeed > 0.015;
       const coronaTarget =
-        input.strokingTail && input.staticCharge > 0.45
-          ? clamp((input.staticCharge - 0.45) / 0.55, 0, 1) * 0.032
+        activeMotion && input.strokingTail && safeStaticCharge > 0.45
+          ? clamp((safeStaticCharge - 0.45) / 0.55, 0, 1) * speedNorm * 0.032
           : 0;
       this.coronaGain?.gain.setTargetAtTime(coronaTarget, now, 0.08);
 
-      for (const crackle of input.crackles) {
-        this.triggerElectricCrackle(crackle);
+      if (activeMotion) {
+        for (const crackle of input.crackles) {
+          this.triggerElectricCrackle(crackle);
+        }
       }
     } else {
       this.coronaGain?.gain.setTargetAtTime(0, now, 0.05);
@@ -454,6 +495,7 @@ export class SoundEngine {
     }
     this.detachGestureResume();
     if (this.ctx) {
+      this.ctx.removeEventListener?.('statechange', this.onAudioStateChange);
       void this.ctx.close().catch(() => {});
       this.ctx = null;
     }

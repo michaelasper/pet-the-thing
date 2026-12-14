@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createSession,
+  handleBlur,
   handleKeyDown,
   handleKeyUp,
   handlePointerDown,
@@ -8,6 +9,7 @@ import {
   handlePointerMoveOrEnter,
   handlePointerRelease,
   KEY_TAIL_DURATION,
+  SETTLED_TAIL_RELEASE_AGE,
   shouldIgnoreButtonTarget,
   stepInteraction,
   TAIL_OPEN_DURATION,
@@ -27,6 +29,8 @@ import {
 } from '../src/core/math';
 import { createProportionsState } from '../src/core/proportions';
 import type { TailInteractionInfo, Vec2 } from '../src/core/types';
+import { BodyMesh } from '../src/physics/bodyMesh';
+import { TailPhysics } from '../src/physics/tailPhysics';
 import { getPokemonSpec } from '../src/pokemon/registry';
 
 function makeHitTester(bounds: { uMin: number; uMax: number; vMin: number; vMax: number }): HitTester {
@@ -173,14 +177,214 @@ describe('InteractionSession state machine & Carbon-verified guards', () => {
     expect(secondRes.capturePointerId).toBeNull();
     expect(session.activePointerId).toBe(42);
 
+    // Releasing the 2nd finger (pointerId: 43) preserves Finger 1's active stroke and capture
+    expect(handlePointerRelease(session, 43, 'touch', 0)).toBe(false);
+    expect(session.activePointerId).toBe(42);
+    expect(session.mode.kind).toBe('stroke-body');
+
     // pointerleave during touch capture does NOT kill the drag
     expect(handlePointerLeave(session, 'touch', 0)).toBe(false);
     expect(session.mode.kind).toBe('stroke-body');
 
-    // pointerup clears activePointerId unconditionally
+    // pointerup on Finger 1 clears activePointerId unconditionally and withdraws
     expect(handlePointerRelease(session, 42, 'touch', 0)).toBe(true);
     expect(session.activePointerId).toBeNull();
     expect(session.mode.kind).toBe('withdraw');
+  });
+
+  it('preserves keyboard heldKey stroke against uncaptured touch/pen release and withdraws cleanly on blur', () => {
+    const spec = getPokemonSpec('pikachu');
+    const session = createSession(spec);
+    const ctx: InteractionContext = {
+      spec,
+      proportions: createProportionsState(),
+      tail: makeTailInfo(),
+      hitTester: makeHitTester(spec.bounds),
+      currentAltitude: 0,
+    };
+
+    expect(handleKeyDown(session, ' ', { repeat: false, isStageTarget: true }, ctx)).toBe(true);
+    expect(session.heldKey).toBe('back');
+    expect(session.mode.kind).toBe('stroke-body');
+
+    // Uncaptured touch/pen release must not kill active keyboard stroke
+    expect(handlePointerRelease(session, 99, 'touch', 0)).toBe(false);
+    expect(handlePointerRelease(session, 100, 'pen', 0)).toBe(false);
+    expect(session.heldKey).toBe('back');
+    expect(session.mode.kind).toBe('stroke-body');
+
+    // Blur releases heldKey and withdraws smoothly
+    handleBlur(session, 0.1);
+    expect(session.heldKey).toBeNull();
+    expect(session.mode.kind).toBe('withdraw');
+  });
+
+  it('withdraws when exiting stroke-tail left of tail.baseU outside body bounds instead of parking over background', () => {
+    const spec = getPokemonSpec('pikachu');
+    const session = createSession(spec);
+    const tail = makeTailInfo({ baseU: 0.675, amount: 0.3, stroke: true });
+    const strictInsideTester: HitTester = {
+      testBody(uv, allowMargin) {
+        const m = allowMargin ? 0.03 : 0;
+        const strict =
+          uv.u >= spec.bounds.uMin &&
+          uv.u <= spec.bounds.uMax &&
+          uv.v >= spec.bounds.vMin &&
+          uv.v <= spec.bounds.vMax;
+        const inside =
+          uv.u >= spec.bounds.uMin - m &&
+          uv.u <= spec.bounds.uMax + m &&
+          uv.v >= spec.bounds.vMin - m &&
+          uv.v <= spec.bounds.vMax + m;
+        return {
+          inside,
+          snappedUV: {
+            u: Math.min(spec.bounds.uMax, Math.max(spec.bounds.uMin, uv.u)),
+            v: Math.min(spec.bounds.vMax, Math.max(spec.bounds.vMin, uv.v)),
+          },
+          edgeDistance: strict ? 0.02 : -0.015,
+        };
+      },
+    };
+    const ctx: InteractionContext = {
+      spec,
+      proportions: createProportionsState(),
+      tail,
+      hitTester: strictInsideTester,
+      currentAltitude: 0.04,
+    };
+
+    // Enter stroke-tail
+    handlePointerMoveOrEnter(session, makePointer({ roomUV: { u: 0.74, v: 0.5 } }), ctx);
+    expect(session.mode.kind).toBe('stroke-tail');
+
+    // Swipe diagonally up-left off tail to empty background (u < baseU, v far above body)
+    handlePointerMoveOrEnter(session, makePointer({ roomUV: { u: 0.5, v: 0.08 } }), ctx);
+    expect(session.mode.kind).toBe('withdraw');
+
+    // Re-enter stroke-tail and slide left into margin zone (edgeDistance < 0) -> stroke-body with edgeSnapped: true
+    const session2 = createSession(spec);
+    handlePointerMoveOrEnter(session2, makePointer({ roomUV: { u: 0.74, v: 0.5 } }), ctx);
+    expect(session2.mode.kind).toBe('stroke-tail');
+    handlePointerMoveOrEnter(
+      session2,
+      makePointer({ roomUV: { u: 0.62, v: spec.bounds.vMin - 0.015 } }),
+      ctx
+    );
+    expect(session2.mode.kind).toBe('stroke-body');
+    if (session2.mode.kind === 'stroke-body') {
+      expect(session2.mode.edgeSnapped).toBe(true);
+      expect(session2.mode.target.v).toBeCloseTo(spec.bounds.vMin, 5);
+    }
+  });
+
+  it('pairs real TailPhysics.getInteractionInfo() with InteractionSession for drag, tip slip-off, passedTip persistence, and settled core re-entry', () => {
+    const spec = getPokemonSpec('pikachu');
+    const proportions = createProportionsState();
+    const mesh = new BodyMesh();
+    mesh.configureSpecies(spec);
+    mesh.update(0, spec, proportions, {
+      pad: spec.homePad,
+      activeBodyContact: false,
+      pressure: 0,
+      velU: 0,
+      velV: 0,
+      breathPhase: 0,
+      breathDepth: 1,
+      comfort: 0,
+      earTwitchSide: 1,
+      earTwitchPulse: 0,
+      reducedMotion: false,
+    });
+    const socket =
+      spec.secondary.topology === 'rear-tail'
+        ? mesh.sampleMesh(spec.secondary.socketUV)
+        : spec.homePad;
+    const tail = new TailPhysics();
+    tail.configureSpecies(spec, socket, proportions);
+
+    const session = createSession(spec);
+    const makeCtx = (): InteractionContext => ({
+      spec,
+      proportions,
+      tail: tail.getInteractionInfo(),
+      hitTester: makeHitTester(spec.bounds),
+      currentAltitude: 0.04,
+    });
+
+    // 1. Grab tail near mid-segment using real TailPhysics geometry
+    const midPt = tail.sampleAlong(0.45);
+    handlePointerMoveOrEnter(session, makePointer({ roomUV: midPt }), makeCtx());
+    expect(session.mode.kind).toBe('stroke-tail');
+
+    // 2. Drag tail downward-right and step TailPhysics
+    for (let i = 0; i < 15; i++) {
+      const dragUV = { u: midPt.u + 0.04, v: midPt.v + 0.06 };
+      handlePointerMoveOrEnter(session, makePointer({ roomUV: dragUV }), makeCtx());
+      stepInteraction(session, 0.016, makeCtx(), false);
+      tail.update(0.016, spec, {
+        socketPos: socket,
+        proportions,
+        comfort: 0.3,
+        activeStroke: session.mode.kind === 'stroke-tail',
+        strokeTarget: session.mode.kind === 'stroke-tail' ? session.mode.target : null,
+        strokeT: session.mode.kind === 'stroke-tail' ? session.mode.tailT : 0,
+        reducedMotion: false,
+      });
+    }
+    expect(session.mode.kind).toBe('stroke-tail');
+    expect(tail.amount).toBeGreaterThan(0.05);
+    expect(tail.releaseAge).toBe(0);
+
+    // 3. Slip past the real tail tip along its tip tangent
+    const tip = tail.nodes[tail.nodes.length - 1]!;
+    const prevTip = tail.nodes[tail.nodes.length - 2]!;
+    const pastTipUV = {
+      u: tip.u + (tip.u - prevTip.u) * 2.5,
+      v: tip.v + (tip.v - prevTip.v) * 2.5,
+    };
+    handlePointerMoveOrEnter(session, makePointer({ roomUV: pastTipUV }), makeCtx());
+    expect(session.mode.kind).toBe('tail-open');
+    expect(session.passedTip).toBe(true);
+
+    // 4. Advance through tail-open -> withdraw -> away while keeping passedTip
+    stepInteraction(session, TAIL_OPEN_DURATION + 0.01, makeCtx(), false);
+    expect(session.mode.kind).toBe('withdraw');
+    expect(session.passedTip).toBe(true);
+    stepInteraction(session, WITHDRAW_DURATION + 0.05, makeCtx(), false);
+    expect(session.mode.kind).toBe('away');
+    expect(session.passedTip).toBe(true);
+
+    // While releaseAge <= SETTLED_TAIL_RELEASE_AGE, touching the tail core must NOT re-grab
+    tail.update(0.05, spec, {
+      socketPos: socket,
+      proportions,
+      comfort: 0.2,
+      activeStroke: false,
+      strokeTarget: null,
+      strokeT: 0,
+      reducedMotion: false,
+    });
+    expect(tail.releaseAge).toBeLessThanOrEqual(SETTLED_TAIL_RELEASE_AGE);
+    handlePointerMoveOrEnter(session, makePointer({ roomUV: tail.sampleAlong(0.5) }), makeCtx());
+    expect(session.mode.kind).toBe('away');
+
+    // 5. After tail settles past SETTLED_TAIL_RELEASE_AGE, touching the core re-grabs cleanly
+    for (let i = 0; i < 6; i++) {
+      tail.update(0.05, spec, {
+        socketPos: socket,
+        proportions,
+        comfort: 0.2,
+        activeStroke: false,
+        strokeTarget: null,
+        strokeT: 0,
+        reducedMotion: false,
+      });
+    }
+    expect(tail.releaseAge).toBeGreaterThan(SETTLED_TAIL_RELEASE_AGE);
+    handlePointerMoveOrEnter(session, makePointer({ roomUV: tail.sampleAlong(0.5) }), makeCtx());
+    expect(session.mode.kind).toBe('stroke-tail');
+    expect(session.passedTip).toBe(false);
   });
 
   it('enforces returningToBody +0.014 hysteresis and passedTip persistence across tail-open -> withdraw -> away', () => {

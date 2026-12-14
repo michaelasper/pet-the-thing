@@ -100,20 +100,32 @@ export class TailPhysics {
     }
 
     this.hasRearTail = true;
-    const safeDt = clamp(dt, 0, 0.08);
+    const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.08) : 0;
+    const comfort = Number.isFinite(input.comfort) ? clamp(input.comfort, 0, 1) : 0;
+    const strokeT = Number.isFinite(input.strokeT) ? clamp(input.strokeT, 0, 1) : 0;
+    const socketPos =
+      Number.isFinite(input.socketPos.u) && Number.isFinite(input.socketPos.v)
+        ? input.socketPos
+        : this.nodes[0]!;
+    const strokeTarget =
+      input.strokeTarget &&
+      Number.isFinite(input.strokeTarget.u) &&
+      Number.isFinite(input.strokeTarget.v)
+        ? input.strokeTarget
+        : null;
     const motionScale = input.reducedMotion ? 0.45 : 1;
 
     // Gentle contented swish when comfort > 0.25
     const swishAmp =
-      input.comfort > 0.25
-        ? ((input.comfort - 0.25) / 0.75) * 0.024 * input.proportions.sizeScale * motionScale
+      comfort > 0.25
+        ? ((comfort - 0.25) / 0.75) * 0.024 * input.proportions.sizeScale * motionScale
         : 0;
-    this.swishPhase = (this.swishPhase + safeDt * (2.6 + input.comfort * 1.4)) % (Math.PI * 2);
+    this.swishPhase = (this.swishPhase + safeDt * (2.6 + comfort * 1.4)) % (Math.PI * 2);
     const swishOffset = Math.sin(this.swishPhase) * swishAmp;
 
-    this.computeRestNodes(spec, input.socketPos, input.proportions, swishOffset);
+    this.computeRestNodes(spec, socketPos, input.proportions, swishOffset);
 
-    this.stroke = Boolean(input.activeStroke && input.strokeTarget);
+    this.stroke = Boolean(input.activeStroke && strokeTarget);
     if (this.stroke) {
       this.releaseAge = 0;
     } else {
@@ -121,8 +133,8 @@ export class TailPhysics {
     }
 
     // Pin root node directly to deformed mesh socket
-    this.nodes[0]!.u = input.socketPos.u;
-    this.nodes[0]!.v = input.socketPos.v;
+    this.nodes[0]!.u = socketPos.u;
+    this.nodes[0]!.v = socketPos.v;
     this.velU[0] = 0;
     this.velV[0] = 0;
 
@@ -136,14 +148,18 @@ export class TailPhysics {
       let targetU = rest.u;
       let targetV = rest.v;
 
-      if (this.stroke && input.strokeTarget) {
+      if (this.stroke && strokeTarget) {
         const t = i / (TAIL_NODES - 1);
-        const influence = Math.exp(-Math.pow((t - input.strokeT) / 0.46, 2));
+        const influence = Math.exp(-Math.pow((t - strokeT) / 0.46, 2));
         // Gentle pull along pointer + slight stretch along tail axis
         const stretch = 1 + 0.1 * influence;
-        const baseTargetU = lerp(input.socketPos.u, rest.u, stretch);
-        targetU = lerp(baseTargetU, Math.max(input.socketPos.u + segRestLen * i * 0.85, input.strokeTarget.u), influence * 0.42);
-        targetV = lerp(rest.v, input.strokeTarget.v, influence * 0.65);
+        const baseTargetU = lerp(socketPos.u, rest.u, stretch);
+        targetU = lerp(
+          baseTargetU,
+          Math.max(socketPos.u + segRestLen * i * 0.85, strokeTarget.u),
+          influence * 0.42
+        );
+        targetV = lerp(rest.v, strokeTarget.v, influence * 0.65);
       }
 
       const accU = (targetU - node.u) * stiffness - (this.velU[i] ?? 0) * damping;

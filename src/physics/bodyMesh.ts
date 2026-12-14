@@ -168,9 +168,21 @@ export class BodyMesh {
       this.configureSpecies(spec);
     }
 
-    const safeDt = clamp(dt, 0, 0.08);
-    const pressure = clamp(input.pressure, 0, 1);
-    const pad = input.pad;
+    const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.08) : 0;
+    const pressure = Number.isFinite(input.pressure) ? clamp(input.pressure, 0, 1) : 0;
+    const velU = Number.isFinite(input.velU) ? input.velU : 0;
+    const velV = Number.isFinite(input.velV) ? input.velV : 0;
+    const breathPhase = Number.isFinite(input.breathPhase) ? input.breathPhase : 0;
+    const breathDepth = Number.isFinite(input.breathDepth)
+      ? clamp(input.breathDepth, 0, 3)
+      : 1;
+    const earTwitchPulse = Number.isFinite(input.earTwitchPulse)
+      ? clamp(input.earTwitchPulse, 0, 2)
+      : 0;
+    const pad =
+      input.pad && Number.isFinite(input.pad.u) && Number.isFinite(input.pad.v)
+        ? input.pad
+        : null;
     const contact = Boolean(pad && input.activeBodyContact && pressure > 0.02);
 
     // Smoothed lateral coat drag
@@ -182,12 +194,12 @@ export class BodyMesh {
     if (contact && pad) {
       const gain = dragTau * (1 - dragDecay) * pressure * spec.squishiness;
       this.dragU = clamp(
-        this.dragU + gain * clamp(input.velU, -0.75, 0.75) * 0.22,
+        this.dragU + gain * clamp(velU, -0.75, 0.75) * 0.22,
         -0.026,
         0.026
       );
       this.dragV = clamp(
-        this.dragV + gain * clamp(input.velV, -0.75, 0.75) * 0.22,
+        this.dragV + gain * clamp(velV, -0.75, 0.75) * 0.22,
         -0.036,
         0.036
       );
@@ -220,11 +232,11 @@ export class BodyMesh {
         targetEarL -= proxL * spec.ears.left.maxSwivelRad * (0.45 + 0.55 * pressure);
         targetEarR += proxR * spec.ears.right.maxSwivelRad * (0.45 + 0.55 * pressure);
       }
-      if (input.earTwitchPulse > 0.01) {
+      if (earTwitchPulse > 0.01) {
         if (input.earTwitchSide < 0) {
-          targetEarL -= input.earTwitchPulse * spec.ears.left.maxSwivelRad * 0.5;
+          targetEarL -= earTwitchPulse * spec.ears.left.maxSwivelRad * 0.5;
         } else {
-          targetEarR += input.earTwitchPulse * spec.ears.right.maxSwivelRad * 0.5;
+          targetEarR += earTwitchPulse * spec.ears.right.maxSwivelRad * 0.5;
         }
       }
 
@@ -284,7 +296,7 @@ export class BodyMesh {
       );
       const dBulb = isoDist(pad, bulbPos);
       if (dBulb < spec.secondary.bulbRadius * 1.35 * proportions.sizeScale) {
-        const speed = Math.hypot(input.velU, input.velV * ROOM_ASPECT);
+        const speed = Math.hypot(velU, velV * ROOM_ASPECT);
         this.bulbRustle = clamp(this.bulbRustle + safeDt * (1.8 + speed * 4.5), 0, 1);
       }
     }
@@ -310,7 +322,7 @@ export class BodyMesh {
 
     // Compute per-vertex deformed RoomUV + fur-nap shading
     const motionScale = input.reducedMotion ? 0.45 : 1;
-    const breathWave = Math.sin(input.breathPhase) * 0.0052 * input.breathDepth * motionScale;
+    const breathWave = Math.sin(breathPhase) * 0.0052 * breathDepth * motionScale;
     const center = spec.bodyCenterUV;
     const radius = 0.095 * proportions.sizeScale;
     const invTwoSigmaSq = 1 / (2 * radius * radius);

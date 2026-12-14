@@ -203,16 +203,23 @@ export class ElectricField {
       return;
     }
 
-    const safeDt = clamp(dt, 0, 0.08);
+    const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.08) : 0;
+    const speed = Number.isFinite(input.speed) ? Math.max(0, input.speed) : 0;
+    const pressure = Number.isFinite(input.pressure) ? clamp(input.pressure, 0, 1) : 0;
+    const pad =
+      input.pad && Number.isFinite(input.pad.u) && Number.isFinite(input.pad.v)
+        ? input.pad
+        : null;
     this.time += safeDt;
 
     // Measure proximity to tail and rosy cheeks
     let nearTailDist = Infinity;
     let nearestTailNode: Vec2 | null = null;
-    if (input.pad && input.tailNodes.length > 0) {
+    if (pad && input.tailNodes.length > 0) {
       for (let i = 0; i < input.tailNodes.length; i++) {
         const node = input.tailNodes[i]!;
-        const d = isoDist(input.pad, node);
+        if (!Number.isFinite(node.u) || !Number.isFinite(node.v)) continue;
+        const d = isoDist(pad, node);
         if (d < nearTailDist) {
           nearTailDist = d;
           nearestTailNode = node;
@@ -222,9 +229,10 @@ export class ElectricField {
 
     let nearCheekDist = Infinity;
     let nearestCheek: Vec2 | null = null;
-    if (input.pad && input.cheekPositions) {
+    if (pad && input.cheekPositions) {
       for (const cheek of input.cheekPositions) {
-        const d = isoDist(input.pad, cheek);
+        if (!Number.isFinite(cheek.u) || !Number.isFinite(cheek.v)) continue;
+        const d = isoDist(pad, cheek);
         if (d < nearCheekDist) {
           nearCheekDist = d;
           nearestCheek = cheek;
@@ -238,11 +246,11 @@ export class ElectricField {
     const cheekProx = clamp(1 - nearCheekDist / 0.11, 0, 1);
     this.tailProximity = tailProx;
 
-    // Triboelectric charge buildup (1.8x boost on tail or cheek proximity)
+    // Triboelectric charge buildup proportional to active motion (1.8x boost on tail or cheek proximity)
     let targetCharge = 0;
     if (input.activeStroke) {
-      const speedNorm = clamp(input.speed / 0.22, 0, 1);
-      const baseDrive = clamp(input.pressure, 0, 1) * (0.28 + 0.72 * speedNorm);
+      const speedNorm = clamp(speed / 0.22, 0, 1);
+      const baseDrive = pressure * speedNorm;
       const boost =
         1 +
         (input.spec.electric.tailChargeMultiplier - 1) *
@@ -291,13 +299,20 @@ export class ElectricField {
       return;
     }
 
+    // Advance cooldowns even while paused so resuming brisk motion feels responsive
+    this.arcCooldown = Math.max(0, this.arcCooldown - safeDt);
+    this.cheekCooldown = Math.max(0, this.cheekCooldown - safeDt);
+
+    // Gate new electric arc spawning and crackle bursts strictly on active motion
+    const activeMotion = input.activeStroke && speed > 0.015;
+    if (!activeMotion) {
+      return;
+    }
+
     // Spawn dynamic tail & fingertip-jump lightning arcs
-    this.arcCooldown -= safeDt;
     const tailActive =
       input.tailNodes.length >= 2 &&
-      (input.strokingTail ||
-        (input.activeStroke && this.staticCharge > 0.16) ||
-        this.staticCharge > 0.32);
+      (input.strokingTail || this.staticCharge > 0.16);
 
     if (tailActive && this.arcCooldown <= 0) {
       const nCount = input.tailNodes.length;
@@ -330,14 +345,14 @@ export class ElectricField {
 
       // Jump arc from tail to nearby fingertips!
       if (
-        input.pad &&
+        pad &&
         nearestTailNode &&
         (input.strokingTail || nearTailDist < 0.15) &&
         this.rand() < 0.45 + this.staticCharge * 0.4
       ) {
         const tipOffset: Vec2 = {
-          u: input.pad.u + (this.rand() - 0.5) * 0.025,
-          v: input.pad.v - 0.015 + (this.rand() - 0.5) * 0.03,
+          u: pad.u + (this.rand() - 0.5) * 0.025,
+          v: pad.v - 0.015 + (this.rand() - 0.5) * 0.03,
         };
         this.spawnArc(
           'jump',
@@ -358,10 +373,9 @@ export class ElectricField {
     }
 
     // Spawn rosy cheek static crackles when charged or petting near head/cheeks
-    this.cheekCooldown -= safeDt;
     if (
       input.cheekPositions &&
-      (this.staticCharge > 0.28 || (input.activeStroke && cheekProx > 0.25)) &&
+      (this.staticCharge > 0.28 || cheekProx > 0.25) &&
       this.cheekCooldown <= 0
     ) {
       const origin =

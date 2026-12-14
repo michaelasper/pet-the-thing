@@ -70,8 +70,9 @@ export function drawRearTail(
   if (spec.secondary.variant.kind === 'flame-tail') {
     const tip = tail.nodes[TAIL_NODES - 1]!;
     const tipStage = roomUVToStage(tip, view);
+    const sizeScale = tail.radius / Math.max(1e-4, spec.secondary.radius);
     const flicker = 0.88 + 0.12 * Math.sin(time * 13.7);
-    const glowR = 54 * view.scale * flicker;
+    const glowR = 54 * view.scale * sizeScale * flicker;
     ctx.save();
     const grad = ctx.createRadialGradient(
       tipStage.sx,
@@ -217,21 +218,23 @@ export function drawCharmanderFlame(
   const prevStage = roomUVToStage(prev, view);
   const angle = Math.atan2(tipStage.sy - prevStage.sy, tipStage.sx - prevStage.sx);
 
+  const sizeScale = tail.radius / Math.max(1e-4, spec.secondary.radius);
   const motionScale = reducedMotion ? 0.35 : 1;
   const flicker1 = Math.sin(time * 14.5) * 0.12 * motionScale;
   const flicker2 = Math.cos(time * 22.3) * 0.08 * motionScale;
-  const flameScale = (1 + comfort * 0.24 + flicker1) * view.scale;
+  const flameScale = (1 + comfort * 0.24 + flicker1) * view.scale * sizeScale;
 
   ctx.save();
   // Post-moonlight additive night/day glow halo
   ctx.globalCompositeOperation = 'lighter';
   const haloR = (isDark ? 72 : 44) * flameScale;
+  const haloOffset = 10 * view.scale * sizeScale;
   const halo = ctx.createRadialGradient(
-    tipStage.sx + Math.cos(angle) * 10 * view.scale,
-    tipStage.sy + Math.sin(angle) * 10 * view.scale,
+    tipStage.sx + Math.cos(angle) * haloOffset,
+    tipStage.sy + Math.sin(angle) * haloOffset,
     0,
-    tipStage.sx + Math.cos(angle) * 10 * view.scale,
-    tipStage.sy + Math.sin(angle) * 10 * view.scale,
+    tipStage.sx + Math.cos(angle) * haloOffset,
+    tipStage.sy + Math.sin(angle) * haloOffset,
     haloR
   );
   halo.addColorStop(0, isDark ? 'rgba(255, 196, 86, 0.52)' : 'rgba(255, 186, 72, 0.34)');
@@ -250,7 +253,7 @@ export function drawCharmanderFlame(
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(-rad * 0.35, 0);
-    ctx.bezierCurveTo(rad * 0.1, -rad, len * 0.65, -rad * 0.65, len, flicker2 * 9 * view.scale);
+    ctx.bezierCurveTo(rad * 0.1, -rad, len * 0.65, -rad * 0.65, len, flicker2 * 9 * view.scale * sizeScale);
     ctx.bezierCurveTo(len * 0.65, rad * 0.65, rad * 0.1, rad, -rad * 0.35, 0);
     ctx.closePath();
     ctx.fill();

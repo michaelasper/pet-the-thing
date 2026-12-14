@@ -45,6 +45,45 @@ describe('BodyMesh deformation, ear swivel, and Squirtle shell rigidity', () => 
     expect(cheekSample.v).toBeLessThan(pikachu.electric!.cheekAnchorsUV[0].v);
   });
 
+  it('survives adversarial dt=0, negative dt, NaN, and Infinity inputs without poisoning state', () => {
+    const pikachu = getPokemonSpec('pikachu');
+    const props = createProportionsState();
+    const mesh = new BodyMesh();
+
+    const badSteps = [
+      { dt: 0, pressure: 0.5, velU: 0, velV: 0, pad: { u: 0.5, v: 0.5 }, breathPhase: 0, breathDepth: 1, earTwitchPulse: 0 },
+      { dt: -0.25, pressure: 0.9, velU: 1, velV: -1, pad: { u: 0.5, v: 0.5 }, breathPhase: 1, breathDepth: 1.2, earTwitchPulse: 0.5 },
+      { dt: Number.NaN, pressure: Number.NaN, velU: Number.NaN, velV: Number.POSITIVE_INFINITY, pad: { u: Number.NaN, v: Number.POSITIVE_INFINITY }, breathPhase: Number.NaN, breathDepth: Number.POSITIVE_INFINITY, earTwitchPulse: Number.NaN },
+      { dt: Number.POSITIVE_INFINITY, pressure: Number.NEGATIVE_INFINITY, velU: Number.NEGATIVE_INFINITY, velV: Number.NaN, pad: { u: Number.NEGATIVE_INFINITY, v: Number.NaN }, breathPhase: Number.POSITIVE_INFINITY, breathDepth: Number.NaN, earTwitchPulse: Number.POSITIVE_INFINITY },
+      { dt: 0.016, pressure: 0.8, velU: 0.2, velV: 0.1, pad: { u: 0.5, v: 0.5 }, breathPhase: 0.4, breathDepth: 1.05, earTwitchPulse: 0.2 },
+    ];
+
+    for (const s of badSteps) {
+      mesh.update(s.dt, pikachu, props, {
+        pad: s.pad,
+        activeBodyContact: true,
+        pressure: s.pressure,
+        velU: s.velU,
+        velV: s.velV,
+        breathPhase: s.breathPhase,
+        breathDepth: s.breathDepth,
+        comfort: Number.NaN,
+        earTwitchSide: 1,
+        earTwitchPulse: s.earTwitchPulse,
+        reducedMotion: false,
+      });
+    }
+
+    for (let i = 0; i < mesh.posU.length; i++) {
+      expect(Number.isFinite(mesh.posU[i])).toBe(true);
+      expect(Number.isFinite(mesh.posV[i])).toBe(true);
+      expect(Number.isFinite(mesh.shade[i])).toBe(true);
+    }
+    const sampled = mesh.sampleMesh({ u: 0.5, v: 0.5 });
+    expect(Number.isFinite(sampled.u)).toBe(true);
+    expect(Number.isFinite(sampled.v)).toBe(true);
+  });
+
   it('swivels Pikachu ear vertices when hand approaches an ear', () => {
     const pikachu = getPokemonSpec('pikachu');
     const mesh = new BodyMesh();
@@ -181,10 +220,38 @@ describe('TailPhysics spring chain', () => {
     expect(tail.stroke).toBe(false);
     expect(tail.releaseAge).toBeGreaterThan(0.05);
   });
+
+  it('stays finite under dt=0, negative dt, NaN, and Infinity inputs', () => {
+    const pikachu = getPokemonSpec('pikachu');
+    const props = createProportionsState();
+    const tail = new TailPhysics();
+    const socket = { u: 0.675, v: 0.5 };
+    tail.configureSpecies(pikachu, socket, props);
+
+    const dts = [0, -0.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0.016];
+    for (const dt of dts) {
+      tail.update(dt, pikachu, {
+        socketPos: Number.isFinite(dt) && dt > 0 ? socket : { u: Number.NaN, v: Number.POSITIVE_INFINITY },
+        proportions: props,
+        comfort: Number.NaN,
+        activeStroke: true,
+        strokeTarget: { u: Number.POSITIVE_INFINITY, v: Number.NaN },
+        strokeT: Number.NaN,
+        reducedMotion: false,
+      });
+    }
+
+    for (const node of tail.nodes) {
+      expect(Number.isFinite(node.u)).toBe(true);
+      expect(Number.isFinite(node.v)).toBe(true);
+    }
+    expect(Number.isFinite(tail.amount)).toBe(true);
+    expect(Number.isFinite(tail.releaseAge)).toBe(true);
+  });
 });
 
 describe('ComfortModel & Pikachu ElectricField', () => {
-  it('builds comfort during active moderate petting and gives 0 drive at rest', () => {
+  it('builds comfort during active moderate petting, gives 0 drive at rest, and stays NaN/Infinity-safe', () => {
     const model = new ComfortModel();
     for (let i = 0; i < 30; i++) {
       model.update(0.05, {
@@ -195,6 +262,18 @@ describe('ComfortModel & Pikachu ElectricField', () => {
       });
     }
     expect(model.comfort).toBe(0);
+
+    for (const dt of [0, -0.2, Number.NaN, Number.POSITIVE_INFINITY]) {
+      model.update(dt, {
+        activeStroke: true,
+        pressure: Number.NaN,
+        speed: Number.POSITIVE_INFINITY,
+        reducedMotion: false,
+      });
+      expect(Number.isFinite(model.comfort)).toBe(true);
+      expect(Number.isFinite(model.breathPhase)).toBe(true);
+      expect(Number.isFinite(model.airflow)).toBe(true);
+    }
 
     for (let i = 0; i < 60; i++) {
       model.update(0.05, {
@@ -207,7 +286,37 @@ describe('ComfortModel & Pikachu ElectricField', () => {
     expect(model.comfort).toBeGreaterThan(0.55);
   });
 
-  it('builds triboelectric staticCharge and spawns bounded tail/jump arcs & crackles on Pikachu', () => {
+  it('builds 0 staticCharge, 0 arcs, and 0 crackles when Pikachu hand is stationary (speed = 0)', () => {
+    const pikachu = getPokemonSpec('pikachu');
+    const props = createProportionsState();
+    const tail = new TailPhysics();
+    tail.configureSpecies(pikachu, { u: 0.675, v: 0.5 }, props);
+
+    const field = new ElectricField();
+    let totalCrackles = 0;
+
+    // Stationary hover on tail AND cheeks with full pressure and speed = 0 for 3 seconds
+    for (let i = 0; i < 120; i++) {
+      field.update(0.025, {
+        spec: pikachu,
+        activeStroke: true,
+        strokingTail: i < 60,
+        pressure: 0.9,
+        speed: 0,
+        pad: i < 60 ? { u: 0.78, v: 0.5 } : pikachu.electric!.cheekAnchorsUV[0],
+        tailNodes: tail.nodes,
+        cheekPositions: pikachu.electric!.cheekAnchorsUV,
+        reducedMotion: false,
+      });
+      totalCrackles += field.drainCrackles().length;
+    }
+
+    expect(field.staticCharge).toBe(0);
+    expect(field.activeArcCount).toBe(0);
+    expect(totalCrackles).toBe(0);
+  });
+
+  it('builds triboelectric staticCharge during brisk petting, silences new crackles immediately on stop/withdraw, and respects reducedMotion', () => {
     const pikachu = getPokemonSpec('pikachu');
     const eevee = getPokemonSpec('eevee');
     const props = createProportionsState();
@@ -237,6 +346,67 @@ describe('ComfortModel & Pikachu ElectricField', () => {
     expect(field.activeArcCount).toBeLessThanOrEqual(MAX_ELECTRIC_ARCS);
     expect(field.sparks.length).toBe(MAX_SPARK_MOTES);
     expect(totalCrackles).toBeGreaterThan(0);
+
+    // Stopping motion (speed = 0) or withdrawing (activeStroke = false) immediately stops new crackles
+    // while existing short arcs finish their brief natural decay.
+    let postStopCrackles = 0;
+    for (let i = 0; i < 20; i++) {
+      field.update(0.025, {
+        spec: pikachu,
+        activeStroke: i < 5, // first 5 frames stationary hover, then withdrawn
+        strokingTail: i < 5,
+        pressure: i < 5 ? 0.9 : 0,
+        speed: 0,
+        pad: i < 5 ? { u: 0.78, v: 0.5 } : null,
+        tailNodes: tail.nodes,
+        cheekPositions: pikachu.electric!.cheekAnchorsUV,
+        reducedMotion: false,
+      });
+      postStopCrackles += field.drainCrackles().length;
+    }
+    expect(postStopCrackles).toBe(0);
+    expect(field.activeArcCount).toBe(0);
+    expect(field.staticCharge).toBeGreaterThan(0.2); // Still smoothly decaying
+
+    // reducedMotion = true builds staticCharge & gentle aura without spawning arcs or crackles
+    const reducedField = new ElectricField();
+    let reducedCrackles = 0;
+    for (let i = 0; i < 40; i++) {
+      reducedField.update(0.025, {
+        spec: pikachu,
+        activeStroke: true,
+        strokingTail: true,
+        pressure: 0.9,
+        speed: 0.32,
+        pad: { u: 0.78, v: 0.5 },
+        tailNodes: tail.nodes,
+        cheekPositions: pikachu.electric!.cheekAnchorsUV,
+        reducedMotion: true,
+      });
+      reducedCrackles += reducedField.drainCrackles().length;
+    }
+    expect(reducedField.staticCharge).toBeGreaterThan(0.5);
+    expect(reducedField.auraPulse).toBeGreaterThan(0);
+    expect(reducedField.activeArcCount).toBe(0);
+    expect(reducedCrackles).toBe(0);
+
+    // Adversarial dt=0, negative dt, NaN, Infinity safety on ElectricField
+    for (const dt of [0, -0.1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      field.update(dt, {
+        spec: pikachu,
+        activeStroke: true,
+        strokingTail: true,
+        pressure: Number.NaN,
+        speed: Number.POSITIVE_INFINITY,
+        pad: { u: Number.NaN, v: Number.NEGATIVE_INFINITY },
+        tailNodes: tail.nodes,
+        cheekPositions: pikachu.electric!.cheekAnchorsUV,
+        reducedMotion: false,
+      });
+      expect(Number.isFinite(field.staticCharge)).toBe(true);
+      expect(Number.isFinite(field.flashGlow)).toBe(true);
+      expect(Number.isFinite(field.auraPulse)).toBe(true);
+    }
 
     // Switching to non-electric species resets staticCharge & arcs cleanly
     field.update(0.016, {

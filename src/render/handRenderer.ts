@@ -12,12 +12,56 @@ export interface HandPoseState {
   opacity: number;
 }
 
-const HAND_SRC_W = 512;
-const HAND_SRC_H = 680;
+export const HAND_SRC_W = 512;
+export const HAND_SRC_H = 680;
 // Split below the ribbed cuff on both classic gray and dainty ivory sleeves so
 // dynamic sleeveDrop extends only the smooth lower knit past the stage bottom.
 const SLEEVE_SPLIT_FRAC = 0.925;
 const CONTACT_Y_FRAC = 0.23; // Pad center just below fingertips
+
+export interface HandTransform {
+  x: number;
+  y: number;
+  pxPerSrc: number;
+  squashY: number;
+  pivotX: number;
+  pivotY: number;
+  extraSleeveSrcPx: number;
+}
+
+export function computeHandTransform(
+  pose: HandPoseState,
+  view: StageView
+): HandTransform {
+  const stagePt = roomUVToStage(pose.pad, view);
+  const liftPx = pose.altitude * 42 * view.scale;
+  const scaleBoost = 1 + pose.altitude * 0.095 - pose.pressure * 0.025;
+  const handWidthPx = view.roomW * 0.255 * scaleBoost;
+  const pxPerSrc = handWidthPx / HAND_SRC_W;
+  const pivotX = HAND_SRC_W * 0.495;
+  const pivotY = HAND_SRC_H * CONTACT_Y_FRAC;
+
+  // Guarantee rotated & foreshortened sleeve cuff always extends past view.height + 36px
+  const squashY = 1 - pose.pressure * 0.032;
+  const cosYaw = Math.max(0.5, Math.cos(pose.yaw));
+  const cornerLiftPx = HAND_SRC_W * 0.5 * pxPerSrc * Math.abs(Math.sin(pose.yaw));
+  const requiredLocalBottomPx =
+    (view.height + 36 - (stagePt.sy - liftPx) + cornerLiftPx) / (squashY * cosYaw);
+  const extraSleeveSrcPx = Math.max(
+    0,
+    requiredLocalBottomPx / Math.max(0.1, pxPerSrc) - (HAND_SRC_H - pivotY)
+  );
+
+  return {
+    x: stagePt.sx,
+    y: stagePt.sy - liftPx,
+    pxPerSrc,
+    squashY,
+    pivotX,
+    pivotY,
+    extraSleeveSrcPx,
+  };
+}
 
 export class HandRenderer {
   private readonly buffer: HTMLCanvasElement;
@@ -107,29 +151,8 @@ export class HandRenderer {
     return { width: HAND_SRC_W, height: totalH };
   }
 
-  private computeTransform(pose: HandPoseState, view: StageView) {
-    const stagePt = roomUVToStage(pose.pad, view);
-    const liftPx = pose.altitude * 42 * view.scale;
-    const scaleBoost = 1 + pose.altitude * 0.095 - pose.pressure * 0.025;
-    const handWidthPx = view.roomW * 0.255 * scaleBoost;
-    const pxPerSrc = handWidthPx / HAND_SRC_W;
-    const pivotX = HAND_SRC_W * 0.495;
-    const pivotY = HAND_SRC_H * CONTACT_Y_FRAC;
-
-    // Guarantee sleeve extends past stageHeight + 24px regardless of how high the hand reaches
-    const baseBottomStageY =
-      stagePt.sy - liftPx + (HAND_SRC_H - pivotY) * pxPerSrc;
-    const neededDropPx = Math.max(0, view.height + 36 - baseBottomStageY);
-    const extraSleeveSrcPx = neededDropPx / Math.max(0.1, pxPerSrc);
-
-    return {
-      x: stagePt.sx,
-      y: stagePt.sy - liftPx,
-      pxPerSrc,
-      pivotX,
-      pivotY,
-      extraSleeveSrcPx,
-    };
+  private computeTransform(pose: HandPoseState, view: StageView): HandTransform {
+    return computeHandTransform(pose, view);
   }
 
   drawShadow(
@@ -207,8 +230,7 @@ export class HandRenderer {
     ctx.translate(tf.x, tf.y);
     ctx.rotate(pose.yaw);
     // Subtle perspective foreshortening when pressing gently down
-    const squashY = 1 - pose.pressure * 0.032;
-    ctx.scale(tf.pxPerSrc, tf.pxPerSrc * squashY);
+    ctx.scale(tf.pxPerSrc, tf.pxPerSrc * tf.squashY);
     ctx.drawImage(this.buffer, -tf.pivotX, -tf.pivotY, composed.width, composed.height);
     ctx.restore();
   }

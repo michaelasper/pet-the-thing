@@ -105,11 +105,34 @@ function drawAffineTriangle(
   ctx.restore();
 }
 
+export function computeMaxMeshDeltaPx(
+  posU: Float32Array,
+  posV: Float32Array,
+  prevPosU: Float32Array,
+  prevPosV: Float32Array,
+  targetW: number,
+  targetH: number
+): number {
+  let maxDelta = 0;
+  const len = Math.min(posU.length, posV.length, prevPosU.length, prevPosV.length);
+  for (let i = 0; i < len; i++) {
+    const du = Math.abs((posU[i] ?? 0) - (prevPosU[i] ?? 0)) * targetW;
+    const dv = Math.abs((posV[i] ?? 0) - (prevPosV[i] ?? 0)) * targetH;
+    if (du > maxDelta) maxDelta = du;
+    if (dv > maxDelta) maxDelta = dv;
+  }
+  return maxDelta;
+}
+
 export class Canvas2DMeshRenderer implements MeshRenderTarget {
   readonly kind = '2d' as const;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
+  private readonly lastRenderedPosU = new Float32Array(MESH_VERTEX_COUNT);
+  private readonly lastRenderedPosV = new Float32Array(MESH_VERTEX_COUNT);
+  private hasRendered = false;
   private lastSpecies = '';
+  private lastBodyImage: HTMLImageElement | null = null;
   private lastW = 0;
   private lastH = 0;
   private lastPadKey = '';
@@ -133,15 +156,28 @@ export class Canvas2DMeshRenderer implements MeshRenderTarget {
     const targetW = Math.max(1, Math.round(view.roomW * view.dpr));
     const targetH = Math.max(1, Math.round(view.roomH * view.dpr));
     const resized = targetW !== this.lastW || targetH !== this.lastH;
-    const padKey = pad && pressure > 0.05 ? `${Math.round(pad.u * 200)}:${Math.round(pad.v * 200)}:${Math.round(pressure * 20)}` : '';
-    const maxDeltaPx = mesh.maxDeltaUV * Math.max(targetW, targetH);
+    const textureChanged =
+      speciesKey !== this.lastSpecies || bodyImage !== this.lastBodyImage;
+    if (resized || textureChanged) {
+      this.hasRendered = false;
+    }
 
-    if (
-      !resized &&
-      speciesKey === this.lastSpecies &&
-      padKey === this.lastPadKey &&
-      maxDeltaPx < 0.15
-    ) {
+    const padKey =
+      pad && pressure > 0.05
+        ? `${Math.round(pad.u * 200)}:${Math.round(pad.v * 200)}:${Math.round(pressure * 20)}`
+        : '';
+    const maxDeltaPx = this.hasRendered
+      ? computeMaxMeshDeltaPx(
+          mesh.posU,
+          mesh.posV,
+          this.lastRenderedPosU,
+          this.lastRenderedPosV,
+          targetW,
+          targetH
+        )
+      : Infinity;
+
+    if (this.hasRendered && padKey === this.lastPadKey && maxDeltaPx < 0.15) {
       return this.canvas;
     }
 
@@ -152,7 +188,11 @@ export class Canvas2DMeshRenderer implements MeshRenderTarget {
       this.lastH = targetH;
     }
     this.lastSpecies = speciesKey;
+    this.lastBodyImage = bodyImage;
     this.lastPadKey = padKey;
+    this.lastRenderedPosU.set(mesh.posU);
+    this.lastRenderedPosV.set(mesh.posV);
+    this.hasRendered = true;
 
     const ctx = this.ctx;
     ctx.clearRect(0, 0, targetW, targetH);
@@ -217,6 +257,8 @@ export class Canvas2DMeshRenderer implements MeshRenderTarget {
   }
 
   dispose(): void {
+    this.hasRendered = false;
+    this.lastBodyImage = null;
     this.canvas.width = 1;
     this.canvas.height = 1;
   }
@@ -249,8 +291,7 @@ export class WebGLMeshRenderer implements MeshRenderTarget {
   };
 
   private readonly onContextRestored = () => {
-    this.contextLost = false;
-    this.initGL();
+    this.contextLost = !this.initGL();
   };
 
   constructor() {
@@ -288,6 +329,7 @@ export class WebGLMeshRenderer implements MeshRenderTarget {
   }
 
   private initGL(): boolean {
+    this.program = null;
     const gl = this.gl;
     if (!gl) return false;
 

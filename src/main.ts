@@ -246,7 +246,6 @@ function main(): void {
     for (const btn of choiceButtons) {
       btn.setAttribute('aria-pressed', String(btn.dataset.pokemon === selectedId));
     }
-    stage.setAttribute('aria-label', `Pet ${getPokemonSpec(selectedId).name}`);
   }
 
   function syncSceneButtons(): void {
@@ -263,8 +262,8 @@ function main(): void {
 
   function persistPreferences(): void {
     savePreferences(storage, {
-      scene: selectedScene,
-      handStyle: selectedHandStyle,
+      scene: currentScene,
+      handStyle: currentHandStyle,
     });
   }
 
@@ -276,21 +275,25 @@ function main(): void {
     const ticket = ++sceneTicket;
     selectedScene = nextScene;
     syncSceneButtons();
-    if (persist) {
-      persistPreferences();
-      syncUrlParam('scene', nextScene);
-    }
 
     try {
       const img = await assets.loadScene(nextScene);
       if (ticket !== sceneTicket) return;
       sceneImage = img;
       currentScene = nextScene;
+      if (persist) {
+        persistPreferences();
+        syncUrlParam('scene', nextScene);
+      }
       if (announceChange) {
         announce(`Scene: ${SCENE_SPECS[nextScene].label}`);
       }
     } catch {
       if (ticket !== sceneTicket) return;
+      if (sceneImage !== null) {
+        selectedScene = currentScene;
+        syncSceneButtons();
+      }
       announce(`Could not load ${SCENE_SPECS[nextScene].label} scene.`);
     }
   }
@@ -303,21 +306,25 @@ function main(): void {
     const ticket = ++handTicket;
     selectedHandStyle = nextStyle;
     syncHandButtons();
-    if (persist) {
-      persistPreferences();
-      syncUrlParam('hand', nextStyle);
-    }
 
     try {
       const loaded = await assets.loadHandImages(nextStyle, spec);
       if (ticket !== handTicket) return;
       handImages = assets.getCachedHandImages(nextStyle, spec) ?? loaded;
       currentHandStyle = nextStyle;
+      if (persist) {
+        persistPreferences();
+        syncUrlParam('hand', nextStyle);
+      }
       if (announceChange) {
         announce(`Hand: ${HAND_STYLES[nextStyle].label}`);
       }
     } catch {
       if (ticket !== handTicket) return;
+      if (handImages !== null) {
+        selectedHandStyle = currentHandStyle;
+        syncHandButtons();
+      }
       announce(`Could not load ${HAND_STYLES[nextStyle].label} hand.`);
     }
   }
@@ -416,6 +423,7 @@ function main(): void {
       currentId = id;
       spec = nextSpec;
       speciesAssets = spAssets;
+      stage.setAttribute('aria-label', `Pet ${spec.name}`);
 
       if (sceneImage === null || reqSceneTicket === sceneTicket) {
         sceneImage = loadedScene;
@@ -572,6 +580,12 @@ function main(): void {
     handleBlur(session, handAltitude);
   });
 
+  stage.addEventListener('blur', () => {
+    if (session.heldKey !== null) {
+      handleBlur(session, handAltitude);
+    }
+  });
+
   // Global Escape closes popover or exits fullscreen/landscape
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
@@ -592,7 +606,7 @@ function main(): void {
   for (const btn of choiceButtons) {
     const id = parsePokemonId(btn.dataset.pokemon);
     bindTapButton(btn, () => {
-      if (id === selectedId && ready) return;
+      if (id === selectedId && id === currentId && ready) return;
       void loadAndActivate(id, true);
     });
   }
@@ -641,7 +655,9 @@ function main(): void {
   for (const btn of sceneButtons) {
     const nextScene = parseSceneId(btn.dataset.scene);
     bindTapButton(btn, () => {
-      if (nextScene === selectedScene && sceneImage !== null) return;
+      if (nextScene === selectedScene && nextScene === currentScene && sceneImage !== null) {
+        return;
+      }
       void applyScene(nextScene, true);
     });
   }
@@ -649,7 +665,13 @@ function main(): void {
   for (const btn of handButtons) {
     const nextStyle = parseHandStyle(btn.dataset.hand);
     bindTapButton(btn, () => {
-      if (nextStyle === selectedHandStyle && handImages !== null) return;
+      if (
+        nextStyle === selectedHandStyle &&
+        nextStyle === currentHandStyle &&
+        handImages !== null
+      ) {
+        return;
+      }
       void applyHandStyle(nextStyle, true);
     });
   }
@@ -669,7 +691,8 @@ function main(): void {
       isLandscape ||
       document.fullscreenElement === viewer ||
       viewer.classList.contains('is-full');
-    const useRotateIcon = !isFull && coarseMedia.matches && portraitMedia.matches;
+    const mobile = coarseMedia.matches && portraitMedia.matches;
+    const useRotateIcon = !isFull && mobile;
     const useEl = expandBtn.querySelector('use');
     if (useEl) {
       useEl.setAttribute(
@@ -678,14 +701,7 @@ function main(): void {
       );
     }
     expandBtn.setAttribute('aria-pressed', String(isFull));
-    expandBtn.setAttribute(
-      'aria-label',
-      isFull
-        ? 'Exit fullscreen'
-        : useRotateIcon
-          ? 'Landscape view'
-          : 'Fullscreen'
-    );
+    expandBtn.setAttribute('aria-label', mobile ? 'Landscape view' : 'Fullscreen');
     document.documentElement.classList.toggle('is-full-page', isFull);
     measureView(true);
   };
@@ -750,6 +766,7 @@ function main(): void {
   applyTheme(theme, false);
   syncProportionsUI();
   syncChoiceButtons();
+  stage.setAttribute('aria-label', `Pet ${spec.name}`);
   syncSceneButtons();
   syncHandButtons();
   syncExpandIcon();

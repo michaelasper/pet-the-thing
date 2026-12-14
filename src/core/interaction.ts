@@ -136,19 +136,24 @@ function evaluatePointerTarget(
   // Already stroking a rear tail
   if (mode.kind === 'stroke-tail' && tail.hasRearTail) {
     const near = tail.nearestPoint(uv);
-    // Moving left of tail base transitions smoothly back onto the body
+    // Moving left of tail base transitions smoothly back onto the body,
+    // or withdraws if outside the body silhouette.
     if (uv.u < tail.baseU) {
       session.returningToBody = true;
       session.passedTip = false;
       const bodyHit = hitTester.testBody(uv, true);
+      if (!bodyHit.inside) {
+        beginWithdraw(session, mode.pad, currentAltitude);
+        return;
+      }
       session.mode = {
         kind: 'stroke-body',
         pad: { ...mode.pad },
-        target: bodyHit.inside ? bodyHit.snappedUV : uv,
+        target: { ...bodyHit.snappedUV },
         rawPointer: { ...uv },
         source,
         sensedForce,
-        edgeSnapped: !bodyHit.inside,
+        edgeSnapped: bodyHit.edgeDistance < 0,
       };
       return;
     }
@@ -309,8 +314,11 @@ export function handlePointerRelease(
 ): boolean {
   const matchedActive =
     session.activePointerId !== null && session.activePointerId === pointerId;
-  if (matchedActive) {
+  if (session.activePointerId !== null) {
+    if (!matchedActive) return false;
     session.activePointerId = null;
+  } else if (session.heldKey !== null) {
+    return false;
   }
 
   if (matchedActive || pointerType === 'touch' || pointerType === 'pen') {

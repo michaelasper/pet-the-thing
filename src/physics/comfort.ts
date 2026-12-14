@@ -28,9 +28,9 @@ export class ComfortModel {
   }
 
   update(dt: number, input: ComfortInput): void {
-    const safeDt = clamp(dt, 0, 0.1);
-    const speed = Math.max(0, Number.isFinite(input.speed) ? input.speed : 0);
-    const pressure = clamp(input.pressure, 0, 1);
+    const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.1) : 0;
+    const speed = Number.isFinite(input.speed) ? Math.max(0, input.speed) : 0;
+    const pressure = Number.isFinite(input.pressure) ? clamp(input.pressure, 0, 1) : 0;
 
     // Resting hand contributes 0 drive; moderate-speed petting is the sweet spot.
     let targetComfort = 0;
