@@ -3,7 +3,6 @@ import { invertProportions } from '../core/proportions';
 import { MESH_COLS, MESH_ROWS } from '../physics/bodyMesh';
 import type {
   HandStyle,
-  NailPolishSpec,
   PokemonId,
   PokemonSpec,
   ProportionsState,
@@ -11,6 +10,7 @@ import type {
   SilhouetteHit,
   Vec2,
 } from '../core/types';
+import manicures from './manicures.json';
 import { HAND_STYLES, SCENE_SPECS } from './registry';
 
 export const MASK_W = 192;
@@ -36,16 +36,10 @@ interface ClassicHandBundle {
   grip: HTMLImageElement;
 }
 
-interface FeminineRawPose {
-  width: number;
-  height: number;
-  handPixels: Uint8ClampedArray;
-  maskPixels: Uint8ClampedArray;
-}
-
 interface FeminineHandBundle {
-  open: FeminineRawPose;
-  grip: FeminineRawPose;
+  open: HTMLImageElement;
+  grip: HTMLImageElement;
+  sheet: HTMLImageElement;
 }
 
 /**
@@ -223,91 +217,6 @@ export function buildQuadAlphaMask(bodyImage: HTMLImageElement): Uint8Array {
   return mask;
 }
 
-/**
- * Applies glossy Pokémon-matched salon nail polish using the exact shading and
- * specular formula from scripts/matte_assets.py. Pure pixel transform; runs
- * once per (pose, pokemonId) and is cached as an offscreen canvas.
- */
-export function applySalonNailPolish(
-  handPixels: Uint8ClampedArray,
-  maskPixels: Uint8ClampedArray,
-  polish: NailPolishSpec
-): Uint8ClampedArray {
-  const out = new Uint8ClampedArray(handPixels);
-  const len = Math.min(handPixels.length, maskPixels.length);
-  const [pR, pG, pB] = polish.primary;
-  const [aR, aG, aB] = polish.accent;
-
-  for (let i = 0; i < len; i += 4) {
-    const pA = (maskPixels[i] ?? 0) / 255;
-    const acA = (maskPixels[i + 1] ?? 0) / 255;
-    const comb = Math.min(1, pA + acA);
-    if (comb <= 0.001) continue;
-
-    const spec = (maskPixels[i + 2] ?? 0) / 255;
-    const r = handPixels[i] ?? 0;
-    const g = handPixels[i + 1] ?? 0;
-    const b = handPixels[i + 2] ?? 0;
-
-    const baseLuma = (0.299 * r + 0.587 * g + 0.114 * b) / 235;
-    const shade = clamp(baseLuma, 0.55, 1.12);
-
-    const useAccent = acA > pA;
-    const specBoost = spec * 115;
-    const nr = clamp((useAccent ? aR : pR) * shade + specBoost, 0, 255);
-    const ng = clamp((useAccent ? aG : pG) * shade + specBoost, 0, 255);
-    const nb = clamp((useAccent ? aB : pB) * shade + specBoost, 0, 255);
-
-    const blend = comb * 0.92;
-    const inv = 1 - blend;
-    out[i] = Math.round(r * inv + nr * blend);
-    out[i + 1] = Math.round(g * inv + ng * blend);
-    out[i + 2] = Math.round(b * inv + nb * blend);
-  }
-
-  return out;
-}
-
-function readImagePixels(img: HTMLImageElement): {
-  width: number;
-  height: number;
-  pixels: Uint8ClampedArray;
-} {
-  const width = img.naturalWidth || img.width;
-  const height = img.naturalHeight || img.height;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) {
-    return { width, height, pixels: new Uint8ClampedArray(width * height * 4) };
-  }
-  ctx.clearRect(0, 0, width, height);
-  ctx.drawImage(img, 0, 0, width, height);
-  return {
-    width,
-    height,
-    pixels: ctx.getImageData(0, 0, width, height).data,
-  };
-}
-
-function buildTintedHandCanvas(
-  raw: FeminineRawPose,
-  polish: NailPolishSpec
-): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = raw.width;
-  canvas.height = raw.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-
-  const tinted = applySalonNailPolish(raw.handPixels, raw.maskPixels, polish);
-  const imgData = ctx.createImageData(raw.width, raw.height);
-  imgData.data.set(tinted);
-  ctx.putImageData(imgData, 0, 0);
-  return canvas;
-}
-
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -325,7 +234,7 @@ export class AssetStore {
   private classicHandsPromise: Promise<ClassicHandBundle> | null = null;
   private feminineHands: FeminineHandBundle | null = null;
   private feminineHandsPromise: Promise<FeminineHandBundle> | null = null;
-  private readonly tintedFeminineCache = new Map<string, HTMLCanvasElement>();
+  private readonly manicuredHands = new Map<string, HTMLCanvasElement>();
   private readonly speciesCache = new Map<PokemonId, SpeciesAssetBundle>();
   private readonly speciesPromises = new Map<PokemonId, Promise<SpeciesAssetBundle>>();
 
@@ -379,33 +288,13 @@ export class AssetStore {
     if (this.feminineHands) return Promise.resolve(this.feminineHands);
     if (!this.feminineHandsPromise) {
       const cfg = HAND_STYLES.feminine;
-      const openNailsUrl = cfg.openNailsAsset ?? './assets/hand-feminine-open-nails.webp';
-      const gripNailsUrl = cfg.gripNailsAsset ?? './assets/hand-feminine-grip-nails.webp';
       this.feminineHandsPromise = Promise.all([
         loadImage(cfg.openAsset),
         loadImage(cfg.gripAsset),
-        loadImage(openNailsUrl),
-        loadImage(gripNailsUrl),
+        loadImage(manicures.asset),
       ])
-        .then(([openImg, gripImg, openNailsImg, gripNailsImg]) => {
-          const openHand = readImagePixels(openImg);
-          const openMask = readImagePixels(openNailsImg);
-          const gripHand = readImagePixels(gripImg);
-          const gripMask = readImagePixels(gripNailsImg);
-          this.feminineHands = {
-            open: {
-              width: openHand.width,
-              height: openHand.height,
-              handPixels: openHand.pixels,
-              maskPixels: openMask.pixels,
-            },
-            grip: {
-              width: gripHand.width,
-              height: gripHand.height,
-              handPixels: gripHand.pixels,
-              maskPixels: gripMask.pixels,
-            },
-          };
+        .then(([open, grip, sheet]) => {
+          this.feminineHands = { open, grip, sheet };
           this.feminineHandsPromise = null;
           return this.feminineHands;
         })
@@ -421,22 +310,26 @@ export class AssetStore {
     raw: FeminineHandBundle,
     spec: PokemonSpec
   ): ActiveHandImages {
-    const openKey = `open:${spec.id}`;
-    const gripKey = `grip:${spec.id}`;
+    const { x, y, width, height, rows } = manicures;
+    const paint = (pose: 'open' | 'grip') => {
+      const key = `${pose}:${spec.id}`;
+      const cached = this.manicuredHands.get(key);
+      if (cached) return cached;
 
-    let openCanvas = this.tintedFeminineCache.get(openKey);
-    if (!openCanvas) {
-      openCanvas = buildTintedHandCanvas(raw.open, spec.nailPolish);
-      this.tintedFeminineCache.set(openKey, openCanvas);
-    }
-
-    let gripCanvas = this.tintedFeminineCache.get(gripKey);
-    if (!gripCanvas) {
-      gripCanvas = buildTintedHandCanvas(raw.grip, spec.nailPolish);
-      this.tintedFeminineCache.set(gripKey, gripCanvas);
-    }
-
-    return { open: openCanvas, grip: gripCanvas };
+      const hand = raw[pose];
+      const canvas = document.createElement('canvas');
+      canvas.width = hand.naturalWidth;
+      canvas.height = hand.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Dainty hand canvas unavailable');
+      ctx.drawImage(hand, 0, 0);
+      ctx.globalCompositeOperation = 'source-atop';
+      const sx = pose === 'open' ? 0 : width;
+      ctx.drawImage(raw.sheet, sx, rows[spec.id] * height, width, height, x, y, width, height);
+      this.manicuredHands.set(key, canvas);
+      return canvas;
+    };
+    return { open: paint('open'), grip: paint('grip') };
   }
 
   getCachedHandImages(

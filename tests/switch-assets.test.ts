@@ -61,19 +61,21 @@ function createDeferred<T>(): Deferred<T> {
 
 function installSyntheticCanvas(
   alphaAt: (x: number, y: number, w: number, h: number) => number
-): void {
+) {
+  type Draw = [src: string, operation: string, ...args: number[]];
+  const draws = new Map<object, Draw[]>();
   globalThis.document = {
     createElement: () => {
+      const calls: Draw[] = [];
       const canvas = {
         width: 0,
         height: 0,
         getContext: () => ({
           clearRect: () => {},
-          drawImage: () => {},
-          createImageData: (w: number, h: number) => ({
-            data: new Uint8ClampedArray(w * h * 4),
-          }),
-          putImageData: () => {},
+          globalCompositeOperation: 'source-over',
+          drawImage(image: HTMLImageElement, ...args: number[]) {
+            calls.push([image.src, this.globalCompositeOperation, ...args]);
+          },
           getImageData: (_sx: number, _sy: number, sw: number, sh: number) => {
             const data = new Uint8ClampedArray(sw * sh * 4);
             for (let y = 0; y < sh; y++) {
@@ -89,9 +91,11 @@ function installSyntheticCanvas(
           },
         }),
       };
+      draws.set(canvas, calls);
       return canvas;
     },
   } as unknown as Document;
+  return draws;
 }
 
 function makeFakeButton(dataset: Record<string, string>): ButtonLike & {
@@ -124,53 +128,83 @@ function makeFakeHand(tag: string): ActiveHandImages {
   };
 }
 
+function installImages(failOnceUrls = new Set<string>()) {
+  const requestCounts = new Map<string, number>();
+  class FakeImage {
+    naturalWidth = 512;
+    naturalHeight = 680;
+    decoding = 'async';
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    private _src = '';
+
+    get src(): string {
+      return this._src;
+    }
+
+    set src(url: string) {
+      this._src = url;
+      requestCounts.set(url, (requestCounts.get(url) ?? 0) + 1);
+      queueMicrotask(() => {
+        if (failOnceUrls.has(url)) {
+          failOnceUrls.delete(url);
+          this.onerror?.();
+        } else {
+          this.onload?.();
+        }
+      });
+    }
+  }
+
+  globalThis.Image = FakeImage as unknown as typeof Image;
+  return requestCounts;
+}
+
+describe('Dainty manicures', () => {
+  it('shares one sheet and caches a separate crop for each species and pose', async () => {
+    const draws = installSyntheticCanvas(() => 255);
+    const requests = installImages();
+    const store = new AssetStore();
+    const rows = ['pikachu', 'eevee', 'bulbasaur', 'charmander', 'squirtle', 'jigglypuff'] as const;
+    const sheet = './assets/hand-feminine-manicures.webp';
+    await Promise.all(rows.map(async (id, row) => {
+      const spec = getPokemonSpec(id);
+      const hands = await store.loadHandImages('feminine', spec);
+      const cached = store.getCachedHandImages('feminine', spec);
+      for (const pose of ['open', 'grip'] as const) {
+        expect(cached?.[pose]).toBe(hands[pose]);
+        expect(hands[pose]).toMatchObject({ width: 512, height: 680 });
+        expect(draws.get(hands[pose])).toEqual([
+          [`./assets/hand-feminine-${pose}.webp`, 'source-over', 0, 0],
+          [sheet, 'source-atop', pose === 'open' ? 0 : 232, row * 168, 232, 168, 128, 36, 232, 168],
+        ]);
+      }
+    }));
+    expect(draws.size).toBe(12);
+    expect(requests).toEqual(new Map([
+      ['./assets/hand-feminine-open.webp', 1],
+      ['./assets/hand-feminine-grip.webp', 1],
+      [sheet, 1],
+    ]));
+  });
+});
+
 describe('AssetStore rejected-promise eviction and retry recovery', () => {
   it('evicts rejected promises and successfully re-fetches across loadScene, loadHandImages, and loadSpecies', async () => {
     installSyntheticCanvas(() => 255);
 
-    const requestCounts = new Map<string, number>();
     const failOnceUrls = new Set<string>([
       './assets/grass.webp',
       './assets/hand-grip.webp',
-      './assets/hand-feminine-open-nails.webp',
+      './assets/hand-feminine-manicures.webp',
       'assets/eevee-tail.webp',
     ]);
 
-    class FakeImage {
-      naturalWidth = 64;
-      naturalHeight = 64;
-      width = 64;
-      height = 64;
-      decoding = 'async';
-      onload: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      private _src = '';
-
-      get src(): string {
-        return this._src;
-      }
-
-      set src(url: string) {
-        this._src = url;
-        requestCounts.set(url, (requestCounts.get(url) ?? 0) + 1);
-        queueMicrotask(() => {
-          if (failOnceUrls.has(url)) {
-            failOnceUrls.delete(url);
-            this.onerror?.();
-          } else {
-            this.onload?.();
-          }
-        });
-      }
-    }
-
-    globalThis.Image = FakeImage as unknown as typeof Image;
-
+    const requestCounts = installImages(failOnceUrls);
     const store = new AssetStore();
     const pikachu = getPokemonSpec('pikachu');
     const eevee = getPokemonSpec('eevee');
 
-    // 1. loadScene: first load rejects, retry re-fetches and caches
     await expect(store.loadScene('grass')).rejects.toThrow('Failed to load image');
     expect(store.getCachedScene('grass')).toBeUndefined();
     const grassImg = await store.loadScene('grass');
@@ -180,23 +214,21 @@ describe('AssetStore rejected-promise eviction and retry recovery', () => {
     expect(await store.loadScene('grass')).toBe(grassImg);
     expect(requestCounts.get('./assets/grass.webp')).toBe(2);
 
-    // 2. loadHandImages (classic): fails on grip asset, evicts promise, retry succeeds
     await expect(store.loadHandImages('classic', pikachu)).rejects.toThrow('Failed to load image');
     expect(store.getCachedHandImages('classic', pikachu)).toBeNull();
     const classicHands = await store.loadHandImages('classic', pikachu);
     expect(store.getCachedHandImages('classic', pikachu)).toBe(classicHands);
     expect(requestCounts.get('./assets/hand-grip.webp')).toBe(2);
+    expect(requestCounts.has('./assets/hand-feminine-manicures.webp')).toBe(false);
 
-    // 3. loadHandImages (feminine): fails on nail mask asset, evicts promise, retry succeeds
     await expect(store.loadHandImages('feminine', pikachu)).rejects.toThrow('Failed to load image');
     expect(store.getCachedHandImages('feminine', pikachu)).toBeNull();
     const feminineHands = await store.loadHandImages('feminine', pikachu);
     expect(feminineHands.open).toBeDefined();
     expect(feminineHands.grip).toBeDefined();
     expect(store.getCachedHandImages('feminine', pikachu)).toEqual(feminineHands);
-    expect(requestCounts.get('./assets/hand-feminine-open-nails.webp')).toBe(2);
+    expect(requestCounts.get('./assets/hand-feminine-manicures.webp')).toBe(2);
 
-    // 4. loadSpecies: fails on tail asset, evicts promise, retry succeeds and caches bundle
     await expect(store.loadSpecies(eevee)).rejects.toThrow('Failed to load image');
     expect(store.getCachedSpecies('eevee')).toBeUndefined();
     const eeveeBundle = await store.loadSpecies(eevee);

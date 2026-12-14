@@ -22,13 +22,6 @@ export type SceneId = 'cushion' | 'couch' | 'grass';
 
 export type HandStyle = 'classic' | 'feminine';
 
-export type RgbTuple = readonly [number, number, number];
-
-export interface NailPolishSpec {
-  primary: RgbTuple;
-  accent: RgbTuple;
-}
-
 export interface SceneSpec {
   id: SceneId;
   label: string;
@@ -40,8 +33,6 @@ export interface HandStyleSpec {
   label: string;
   openAsset: string;
   gripAsset: string;
-  openNailsAsset?: string;
-  gripNailsAsset?: string;
 }
 
 export interface UserPreferences {
@@ -155,7 +146,6 @@ export interface PokemonSpec {
   furNapStrength: number;
   particleKind: 'sparks' | 'fluff' | 'pollen' | 'embers' | 'bubbles' | 'notes';
   fringeColor: string;
-  nailPolish: NailPolishSpec;
   audio: PokemonAudioProfile;
 }
 
