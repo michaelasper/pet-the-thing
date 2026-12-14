@@ -267,7 +267,15 @@ export class SwitchController {
           this.deps.assets.getCachedHandImages(reqHandStyle, nextSpec) ?? loadedHand;
         this._currentHandStyle = reqHandStyle;
       } else {
-        void this.applyHandStyle(this._selectedHandStyle, false, false);
+        const refreshed = this.deps.assets.getCachedHandImages(
+          this._currentHandStyle,
+          nextSpec
+        );
+        if (refreshed) {
+          this._handImages = refreshed;
+        } else if (this._selectedHandStyle === this._currentHandStyle) {
+          void this.applyHandStyle(this._currentHandStyle, false, false);
+        }
       }
 
       this.deps.onSpeciesCommitted(nextSpec, spAssets);
