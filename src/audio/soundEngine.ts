@@ -89,16 +89,37 @@ export class SoundEngine {
   private driftPhase = 0;
   private lastCrackleTime = 0;
 
+  private static readonly RESUME_EVENTS = [
+    'pointerdown',
+    'pointerup',
+    'click',
+    'keydown',
+  ] as const;
+
   private readonly onVisibilityChange = () => {
     this.syncVisibility();
   };
+
+  private reattachGestureResumeIfNeeded(): void {
+    if (
+      this.enabled &&
+      !document.hidden &&
+      this.ctx &&
+      (this.ctx.state as string) !== 'running'
+    ) {
+      this.attachGestureResume();
+    }
+  }
 
   private readonly onGestureResume = () => {
     this.detachGestureResume();
     if (!this.enabled || document.hidden || !this.ctx) return;
     void this.ctx.resume().then(() => {
       this.restoreMasterGainIfRunning();
-    }).catch(() => {});
+      this.reattachGestureResumeIfNeeded();
+    }).catch(() => {
+      this.reattachGestureResumeIfNeeded();
+    });
   };
 
   private readonly onAudioStateChange = () => {
@@ -129,15 +150,17 @@ export class SoundEngine {
   private attachGestureResume(): void {
     if (this.resumeHookAttached || typeof window === 'undefined') return;
     this.resumeHookAttached = true;
-    window.addEventListener('pointerdown', this.onGestureResume, { once: true, capture: true });
-    window.addEventListener('keydown', this.onGestureResume, { once: true, capture: true });
+    for (const type of SoundEngine.RESUME_EVENTS) {
+      window.addEventListener(type, this.onGestureResume, { once: true, capture: true });
+    }
   }
 
   private detachGestureResume(): void {
     if (!this.resumeHookAttached || typeof window === 'undefined') return;
     this.resumeHookAttached = false;
-    window.removeEventListener('pointerdown', this.onGestureResume, { capture: true });
-    window.removeEventListener('keydown', this.onGestureResume, { capture: true });
+    for (const type of SoundEngine.RESUME_EVENTS) {
+      window.removeEventListener(type, this.onGestureResume, { capture: true });
+    }
   }
 
   private restoreMasterGainIfRunning(): void {
@@ -490,6 +513,7 @@ export class SoundEngine {
   }
 
   dispose(): void {
+    this.enabled = false;
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }

@@ -35,6 +35,11 @@ import {
   saveProportions,
   type StorageLike,
 } from './core/proportions';
+import {
+  handleStageBlur,
+  SwitchController,
+  syncExpandButtonState,
+} from './core/switchController';
 import type {
   AppDebugSnapshot,
   HandStyle,
@@ -49,17 +54,11 @@ import { BodyMesh } from './physics/bodyMesh';
 import { ComfortModel } from './physics/comfort';
 import { ElectricField } from './physics/electric';
 import { TailPhysics } from './physics/tailPhysics';
-import {
-  AssetStore,
-  type ActiveHandImages,
-  type SpeciesAssetBundle,
-} from './pokemon/assets';
+import { AssetStore } from './pokemon/assets';
 import { ComfortParticles } from './pokemon/particles';
 import {
   getPokemonSpec,
-  HAND_STYLES,
   parsePokemonId,
-  SCENE_SPECS,
 } from './pokemon/registry';
 import type { HandPoseState } from './render/handRenderer';
 import { StageRenderer } from './render/stageRenderer';
@@ -145,19 +144,14 @@ function main(): void {
 
   // State
   let theme: ThemeMode = root.dataset.theme === 'dark' ? 'dark' : 'light';
-  let currentId: PokemonId = parsePokemonId(
+  const initialPokemon = parsePokemonId(
     new URLSearchParams(window.location.search).get('pokemon')
   );
-  let selectedId: PokemonId = currentId;
-  let spec = getPokemonSpec(currentId);
+  const initialSpec = getPokemonSpec(initialPokemon);
   const initialPrefs = resolveInitialPreferences(window.location.search, storage);
-  let currentScene: SceneId = initialPrefs.scene;
-  let selectedScene: SceneId = currentScene;
-  let currentHandStyle: HandStyle = initialPrefs.handStyle;
-  let selectedHandStyle: HandStyle = currentHandStyle;
   let proportions: ProportionsState = loadProportions(storage);
 
-  const session = createSession(spec);
+  const session = createSession(initialSpec);
   const mesh = new BodyMesh();
   const tail = new TailPhysics();
   const comfort = new ComfortModel();
@@ -166,14 +160,6 @@ function main(): void {
   const assets = new AssetStore();
   const renderer = new StageRenderer();
   const sound = new SoundEngine();
-
-  let sceneImage: HTMLImageElement | null = null;
-  let handImages: ActiveHandImages | null = null;
-  let speciesAssets: SpeciesAssetBundle | null = null;
-  let loadTicket = 0;
-  let sceneTicket = 0;
-  let handTicket = 0;
-  let ready = false;
 
   // Monotonic DPR ladder state
   const nativeCapDpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -197,7 +183,7 @@ function main(): void {
   let handGripBlend = 0;
   let handYaw = 0;
   let handOpacity = 1;
-  let prevPad: Vec2 = { ...spec.homePad };
+  let prevPad: Vec2 = { ...initialSpec.homePad };
   let strokeVelU = 0;
   let strokeVelV = 0;
   let smoothedSpeed = 0;
@@ -206,6 +192,59 @@ function main(): void {
   function announce(message: string): void {
     notice.textContent = message;
   }
+
+  const switcher = new SwitchController({
+    initialPokemon,
+    initialScene: initialPrefs.scene,
+    initialHandStyle: initialPrefs.handStyle,
+    assets,
+    stage,
+    retryBtn,
+    choiceButtons,
+    sceneButtons,
+    handButtons,
+    syncUrlParam,
+    persistPreferences: (prefs) => savePreferences(storage, prefs),
+    announce,
+    onSpeciesCommitted(nextSpec) {
+      resetSession(session, nextSpec);
+      comfort.reset();
+      electric.reset();
+      particles.reset();
+      mesh.configureSpecies(nextSpec);
+
+      // Run one rest mesh update so socketUV is accurate before configuring tail
+      mesh.update(0, nextSpec, proportions, {
+        pad: nextSpec.homePad,
+        activeBodyContact: false,
+        pressure: 0,
+        velU: 0,
+        velV: 0,
+        breathPhase: 0,
+        breathDepth: 1,
+        comfort: 0,
+        earTwitchSide: 1,
+        earTwitchPulse: 0,
+        reducedMotion: reducedMotionMedia.matches,
+      });
+
+      const socketPos =
+        nextSpec.secondary.topology === 'rear-tail'
+          ? mesh.sampleMesh(nextSpec.secondary.socketUV)
+          : nextSpec.homePad;
+      tail.configureSpecies(nextSpec, socketPos, proportions);
+
+      handPressure = 0.88;
+      handAltitude = 0;
+      handGripBlend = 0;
+      handYaw = 0;
+      handOpacity = 1;
+      prevPad = { ...nextSpec.homePad };
+      strokeVelU = 0;
+      strokeVelV = 0;
+      smoothedSpeed = 0;
+    },
+  });
 
   function applyTheme(next: ThemeMode, persist = true): void {
     theme = next;
@@ -239,93 +278,6 @@ function main(): void {
       saveProportions(window.localStorage, proportions);
     } catch {
       // Ignore storage access errors.
-    }
-  }
-
-  function syncChoiceButtons(): void {
-    for (const btn of choiceButtons) {
-      btn.setAttribute('aria-pressed', String(btn.dataset.pokemon === selectedId));
-    }
-  }
-
-  function syncSceneButtons(): void {
-    for (const btn of sceneButtons) {
-      btn.setAttribute('aria-pressed', String(btn.dataset.scene === selectedScene));
-    }
-  }
-
-  function syncHandButtons(): void {
-    for (const btn of handButtons) {
-      btn.setAttribute('aria-pressed', String(btn.dataset.hand === selectedHandStyle));
-    }
-  }
-
-  function persistPreferences(): void {
-    savePreferences(storage, {
-      scene: currentScene,
-      handStyle: currentHandStyle,
-    });
-  }
-
-  async function applyScene(
-    nextScene: SceneId,
-    persist: boolean,
-    announceChange = true
-  ): Promise<void> {
-    const ticket = ++sceneTicket;
-    selectedScene = nextScene;
-    syncSceneButtons();
-
-    try {
-      const img = await assets.loadScene(nextScene);
-      if (ticket !== sceneTicket) return;
-      sceneImage = img;
-      currentScene = nextScene;
-      if (persist) {
-        persistPreferences();
-        syncUrlParam('scene', nextScene);
-      }
-      if (announceChange) {
-        announce(`Scene: ${SCENE_SPECS[nextScene].label}`);
-      }
-    } catch {
-      if (ticket !== sceneTicket) return;
-      if (sceneImage !== null) {
-        selectedScene = currentScene;
-        syncSceneButtons();
-      }
-      announce(`Could not load ${SCENE_SPECS[nextScene].label} scene.`);
-    }
-  }
-
-  async function applyHandStyle(
-    nextStyle: HandStyle,
-    persist: boolean,
-    announceChange = true
-  ): Promise<void> {
-    const ticket = ++handTicket;
-    selectedHandStyle = nextStyle;
-    syncHandButtons();
-
-    try {
-      const loaded = await assets.loadHandImages(nextStyle, spec);
-      if (ticket !== handTicket) return;
-      handImages = assets.getCachedHandImages(nextStyle, spec) ?? loaded;
-      currentHandStyle = nextStyle;
-      if (persist) {
-        persistPreferences();
-        syncUrlParam('hand', nextStyle);
-      }
-      if (announceChange) {
-        announce(`Hand: ${HAND_STYLES[nextStyle].label}`);
-      }
-    } catch {
-      if (ticket !== handTicket) return;
-      if (handImages !== null) {
-        selectedHandStyle = currentHandStyle;
-        syncHandButtons();
-      }
-      announce(`Could not load ${HAND_STYLES[nextStyle].label} hand.`);
     }
   }
 
@@ -366,26 +318,28 @@ function main(): void {
   }
 
   function makeInteractionContext(): InteractionContext {
+    const activeSpec = switcher.spec;
+    const activeSpeciesAssets = switcher.speciesAssets;
     return {
-      spec,
+      spec: activeSpec,
       proportions,
       tail: tail.getInteractionInfo(),
       hitTester: {
         testBody(roomUV, allowMargin) {
-          if (speciesAssets) {
-            return speciesAssets.silhouette.testBody(
+          if (activeSpeciesAssets) {
+            return activeSpeciesAssets.silhouette.testBody(
               roomUV,
-              spec,
+              activeSpec,
               proportions,
               allowMargin
             );
           }
           const m = allowMargin ? 0.03 : 0;
           const inside =
-            roomUV.u >= spec.bounds.uMin - m &&
-            roomUV.u <= spec.bounds.uMax + m &&
-            roomUV.v >= spec.bounds.vMin - m &&
-            roomUV.v <= spec.bounds.vMax + m;
+            roomUV.u >= activeSpec.bounds.uMin - m &&
+            roomUV.u <= activeSpec.bounds.uMax + m &&
+            roomUV.v >= activeSpec.bounds.vMin - m &&
+            roomUV.v <= activeSpec.bounds.vMax + m;
           return {
             inside,
             snappedUV: roomUV,
@@ -395,94 +349,6 @@ function main(): void {
       },
       currentAltitude: handAltitude,
     };
-  }
-
-  async function loadAndActivate(id: PokemonId, syncUrl: boolean): Promise<void> {
-    const ticket = ++loadTicket;
-    const reqScene = selectedScene;
-    const reqHandStyle = selectedHandStyle;
-    const reqSceneTicket = sceneTicket;
-    const reqHandTicket = handTicket;
-    const nextSpec = getPokemonSpec(id);
-    selectedId = id;
-    syncChoiceButtons();
-    if (syncUrl) {
-      syncUrlParam('pokemon', id);
-    }
-
-    retryBtn.hidden = true;
-    try {
-      const [loadedScene, loadedHand, spAssets] = await Promise.all([
-        assets.loadScene(reqScene),
-        assets.loadHandImages(reqHandStyle, nextSpec),
-        assets.loadSpecies(nextSpec),
-      ]);
-      if (ticket !== loadTicket) return;
-
-      // Commit spec & assets atomically so rAF never pairs nextSpec with previous species' texture
-      currentId = id;
-      spec = nextSpec;
-      speciesAssets = spAssets;
-      stage.setAttribute('aria-label', `Pet ${spec.name}`);
-
-      if (sceneImage === null || reqSceneTicket === sceneTicket) {
-        sceneImage = loadedScene;
-        currentScene = reqScene;
-      }
-
-      if (handImages === null || reqHandTicket === handTicket) {
-        handImages =
-          assets.getCachedHandImages(reqHandStyle, nextSpec) ?? loadedHand;
-        currentHandStyle = reqHandStyle;
-      } else {
-        void applyHandStyle(selectedHandStyle, false, false);
-      }
-
-      resetSession(session, nextSpec);
-      comfort.reset();
-      electric.reset();
-      particles.reset();
-      mesh.configureSpecies(nextSpec);
-
-      // Run one rest mesh update so socketUV is accurate before configuring tail
-      mesh.update(0, nextSpec, proportions, {
-        pad: nextSpec.homePad,
-        activeBodyContact: false,
-        pressure: 0,
-        velU: 0,
-        velV: 0,
-        breathPhase: 0,
-        breathDepth: 1,
-        comfort: 0,
-        earTwitchSide: 1,
-        earTwitchPulse: 0,
-        reducedMotion: reducedMotionMedia.matches,
-      });
-
-      const socketPos =
-        nextSpec.secondary.topology === 'rear-tail'
-          ? mesh.sampleMesh(nextSpec.secondary.socketUV)
-          : nextSpec.homePad;
-      tail.configureSpecies(nextSpec, socketPos, proportions);
-
-      handPressure = 0.88;
-      handAltitude = 0;
-      handGripBlend = 0;
-      handYaw = 0;
-      handOpacity = 1;
-      prevPad = { ...nextSpec.homePad };
-      strokeVelU = 0;
-      strokeVelV = 0;
-      smoothedSpeed = 0;
-
-      ready = true;
-      stage.dataset.ready = 'true';
-      announce(`${nextSpec.name} is ready to pet.`);
-    } catch {
-      if (ticket !== loadTicket) return;
-      retryBtn.hidden = false;
-      announce(`Could not load ${nextSpec.name}. Press Retry to try again.`);
-    }
   }
 
   // Pointer event adapter (strict Carbon-verified button & capture guards)
@@ -512,7 +378,7 @@ function main(): void {
   }
 
   stage.addEventListener('pointerdown', (e) => {
-    if (!ready) return;
+    if (!switcher.ready) return;
     const input = buildPointerInput('pointerdown', e);
     const { capturePointerId } = handlePointerDown(
       session,
@@ -529,7 +395,7 @@ function main(): void {
   });
 
   stage.addEventListener('pointerenter', (e) => {
-    if (!ready) return;
+    if (!switcher.ready) return;
     handlePointerMoveOrEnter(
       session,
       buildPointerInput('pointerenter', e),
@@ -538,7 +404,7 @@ function main(): void {
   });
 
   stage.addEventListener('pointermove', (e) => {
-    if (!ready) return;
+    if (!switcher.ready) return;
     handlePointerMoveOrEnter(
       session,
       buildPointerInput('pointermove', e),
@@ -560,7 +426,7 @@ function main(): void {
 
   // Keyboard interactions on #stage
   stage.addEventListener('keydown', (e) => {
-    if (!ready) return;
+    if (!switcher.ready) return;
     const handled = handleKeyDown(
       session,
       e.key,
@@ -581,9 +447,7 @@ function main(): void {
   });
 
   stage.addEventListener('blur', () => {
-    if (session.heldKey !== null) {
-      handleBlur(session, handAltitude);
-    }
+    handleStageBlur(session, handAltitude);
   });
 
   // Global Escape closes popover or exits fullscreen/landscape
@@ -606,14 +470,13 @@ function main(): void {
   for (const btn of choiceButtons) {
     const id = parsePokemonId(btn.dataset.pokemon);
     bindTapButton(btn, () => {
-      if (id === selectedId && id === currentId && ready) return;
-      void loadAndActivate(id, true);
+      void switcher.handleChoiceClick(id);
     });
   }
 
   // Retry button
   bindTapButton(retryBtn, () => {
-    void loadAndActivate(selectedId, false);
+    void switcher.handleRetryClick();
   });
 
   // Theme switch
@@ -655,30 +518,20 @@ function main(): void {
   for (const btn of sceneButtons) {
     const nextScene = parseSceneId(btn.dataset.scene);
     bindTapButton(btn, () => {
-      if (nextScene === selectedScene && nextScene === currentScene && sceneImage !== null) {
-        return;
-      }
-      void applyScene(nextScene, true);
+      void switcher.handleSceneClick(nextScene);
     });
   }
 
   for (const btn of handButtons) {
     const nextStyle = parseHandStyle(btn.dataset.hand);
     bindTapButton(btn, () => {
-      if (
-        nextStyle === selectedHandStyle &&
-        nextStyle === currentHandStyle &&
-        handImages !== null
-      ) {
-        return;
-      }
-      void applyHandStyle(nextStyle, true);
+      void switcher.handleHandClick(nextStyle);
     });
   }
 
   // Sound toggle (gesture-unlocked Web Audio)
   bindTapButton(soundBtn, () => {
-    void sound.toggle(spec).then((enabled) => {
+    void sound.toggle(switcher.spec).then((enabled) => {
       soundBtn.setAttribute('aria-checked', String(enabled));
       announce(enabled ? 'Audio enabled.' : 'Audio muted.');
     });
@@ -686,23 +539,13 @@ function main(): void {
 
   // Fullscreen / Mobile Landscape toggle
   const syncExpandIcon = () => {
-    const isLandscape = viewer.classList.contains('landscape');
-    const isFull =
-      isLandscape ||
-      document.fullscreenElement === viewer ||
-      viewer.classList.contains('is-full');
-    const mobile = coarseMedia.matches && portraitMedia.matches;
-    const useRotateIcon = !isFull && mobile;
-    const useEl = expandBtn.querySelector('use');
-    if (useEl) {
-      useEl.setAttribute(
-        'href',
-        isFull ? '#exit' : useRotateIcon ? '#rotate' : '#full'
-      );
-    }
-    expandBtn.setAttribute('aria-pressed', String(isFull));
-    expandBtn.setAttribute('aria-label', mobile ? 'Landscape view' : 'Fullscreen');
-    document.documentElement.classList.toggle('is-full-page', isFull);
+    syncExpandButtonState({
+      viewer,
+      expandBtn,
+      documentElement: root,
+      fullscreenElement: document.fullscreenElement,
+      isMobilePortrait: coarseMedia.matches && portraitMedia.matches,
+    });
     measureView(true);
   };
 
@@ -765,19 +608,16 @@ function main(): void {
   // Init UI states
   applyTheme(theme, false);
   syncProportionsUI();
-  syncChoiceButtons();
-  stage.setAttribute('aria-label', `Pet ${spec.name}`);
-  syncSceneButtons();
-  syncHandButtons();
+  switcher.syncInitialUI();
   syncExpandIcon();
   measureView(true);
 
   const getStateSnapshot = (): AppDebugSnapshot => {
     const m = session.mode;
     return {
-      pokemon: currentId,
-      scene: currentScene,
-      handStyle: currentHandStyle,
+      pokemon: switcher.currentId,
+      scene: switcher.currentScene,
+      handStyle: switcher.currentHandStyle,
       theme,
       mode: m.kind,
       pad: m.kind === 'away' ? null : { u: m.pad.u, v: m.pad.v },
@@ -794,7 +634,7 @@ function main(): void {
       },
       soundEnabled: sound.isEnabled,
       rendererKind: renderer.rendererKind,
-      ready,
+      ready: switcher.ready,
     };
   };
 
@@ -803,13 +643,13 @@ function main(): void {
     getState: getStateSnapshot,
     getSnapshot: getStateSnapshot,
     selectPokemon(id: PokemonId) {
-      void loadAndActivate(parsePokemonId(id), true);
+      void switcher.loadAndActivate(parsePokemonId(id), true);
     },
     setScene(scene: SceneId) {
-      void applyScene(parseSceneId(scene), true);
+      void switcher.applyScene(parseSceneId(scene), true);
     },
     setHandStyle(handStyle: HandStyle) {
-      void applyHandStyle(parseHandStyle(handStyle), true);
+      void switcher.applyHandStyle(parseHandStyle(handStyle), true);
     },
     setProportions(sizeStep: number, widthStep: number) {
       setProportions(sizeStep, widthStep);
@@ -820,7 +660,7 @@ function main(): void {
   };
 
   // Load initial companion (Pikachu by default)
-  void loadAndActivate(currentId, false);
+  void switcher.loadAndActivate(switcher.currentId, false);
 
   // Main animation loop
   let lastTs = performance.now();
@@ -831,7 +671,12 @@ function main(): void {
     const dt = clamp(rawDtMs / 1000, 0.001, 0.05);
     simTime += dt;
 
-    if (ready && sceneImage && handImages && speciesAssets) {
+    const sceneImage = switcher.sceneImage;
+    const handImages = switcher.handImages;
+    const speciesAssets = switcher.speciesAssets;
+    const spec = switcher.spec;
+
+    if (switcher.ready && sceneImage && handImages && speciesAssets) {
       const reducedMotion = reducedMotionMedia.matches;
       const interactionCtx = makeInteractionContext();
       stepInteraction(session, dt, interactionCtx, reducedMotion);

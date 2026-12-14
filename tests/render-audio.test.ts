@@ -348,6 +348,9 @@ describe('SoundEngine silence, iOS interrupted recovery, and node disconnect hyg
     const createdGains: Array<{ gain: MockParam; disconnected: boolean }> = [];
     const createdOneShotSources: Array<{ onended: (() => void) | null; kind: 'buf' | 'osc' }> = [];
     let resumeCalls = 0;
+    let resumeBehavior: () => Promise<void> = async function (this: MockAudioContext) {
+      this.state = 'running';
+    };
 
     class MockAudioContext {
       sampleRate = 48000;
@@ -427,7 +430,7 @@ describe('SoundEngine silence, iOS interrupted recovery, and node disconnect hyg
 
       async resume() {
         resumeCalls++;
-        this.state = 'running';
+        await resumeBehavior.call(this);
       }
 
       async close() {
@@ -525,16 +528,53 @@ describe('SoundEngine silence, iOS interrupted recovery, and node disconnect hyg
       expect(g.disconnected).toBe(true);
     }
 
-    // 4. Non-visibility iOS 'interrupted' statechange attaches gesture resume & recovers masterGain
+    // 4. Non-visibility iOS 'interrupted' statechange attaches gesture resume on pointerdown/pointerup/click/keydown.
+    //    If resume() rejects on pointerdown, listeners re-attach so pointerup/click resumes and restores masterGain to 1.
+    masterGain.gain.targets.length = 0;
     activeCtx!.state = 'interrupted';
     for (const cb of ctxListeners.get('statechange') ?? []) cb();
     expect(winListeners.get('pointerdown')?.length).toBe(1);
+    expect(winListeners.get('pointerup')?.length).toBe(1);
+    expect(winListeners.get('click')?.length).toBe(1);
+    expect(winListeners.get('keydown')?.length).toBe(1);
 
-    const resumeBefore = resumeCalls;
+    const flushAsync = () => new Promise<void>((r) => setTimeout(r, 0));
+
+    // First gesture (pointerdown): resume() rejects and context remains interrupted
+    resumeBehavior = async () => {
+      throw new Error('NotAllowedError');
+    };
+    const resumeBeforeReject = resumeCalls;
     for (const cb of [...(winListeners.get('pointerdown') ?? [])]) cb();
-    await Promise.resolve();
-    expect(resumeCalls).toBe(resumeBefore + 1);
+    await flushAsync();
+    expect(resumeCalls).toBe(resumeBeforeReject + 1);
+    expect(masterGain.gain.targets).toEqual([]);
+    // Listeners must have been re-attached after rejection
+    expect(winListeners.get('pointerup')?.length).toBe(1);
+    expect(winListeners.get('click')?.length).toBe(1);
+
+    // Second gesture (pointerup): resume() resolves without error but context stays interrupted -> still re-attaches
+    resumeBehavior = async () => {
+      // OS audio session not yet released; stays 'interrupted'
+    };
+    for (const cb of [...(winListeners.get('pointerup') ?? [])]) cb();
+    await flushAsync();
+    expect(resumeCalls).toBe(resumeBeforeReject + 2);
+    expect(masterGain.gain.targets).toEqual([]);
+    expect(winListeners.get('click')?.length).toBe(1);
+
+    // Third gesture (click): resume() succeeds -> restores masterGain to 1 and detaches listeners
+    resumeBehavior = async function (this: MockAudioContext) {
+      this.state = 'running';
+    };
+    for (const cb of [...(winListeners.get('click') ?? [])]) cb();
+    await flushAsync();
+    expect(resumeCalls).toBe(resumeBeforeReject + 3);
     expect(masterGain.gain.targets.at(-1)).toBe(1);
+    expect(winListeners.get('pointerdown')?.length ?? 0).toBe(0);
+    expect(winListeners.get('pointerup')?.length ?? 0).toBe(0);
+    expect(winListeners.get('click')?.length ?? 0).toBe(0);
+    expect(winListeners.get('keydown')?.length ?? 0).toBe(0);
 
     // 5. Tab hidden ramps masterGain to 0, returning visible restores to 1
     docHidden = true;
