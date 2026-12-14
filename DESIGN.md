@@ -6,7 +6,7 @@ Recreate the serene, tactile, semi-realistic overhead petting experience of [pet
 
 ### Guiding Product Principles
 - **Semi-realistic tactile look matching `pet-the-cat.pages.dev`**: Soft, living, furred/textured top-down creatures photographed/rendered in warm natural window sunlight (Detective-Pikachu-style velvety golden fur with visible fine hair strands, realistic shadows, and natural resting posture) lounging horizontally on a warm woven linen cushion, petted by a semi-realistic overhead human hand.
-- **Calm, clutter-free zen framing**: Warm paper backdrop (`#fbf5ec` light, `#101722` moonlight dark), rounded `1517 / 935` stage canvas, floating top-right moon/sun switch, bottom toolbar of circular coat/texture swatches plus three subtle icon tools (Proportions popover, Sound toggle, Fullscreen/Landscape toggle), and a minimal footer. No score counters, meters, or noisy HUD chrome.
+- **Calm, clutter-free zen framing**: Warm paper backdrop (`#fbf5ec` light, `#101722` moonlight dark), rounded `1517 / 935` stage canvas, floating top-right moon/sun switch, bottom toolbar of circular coat/texture swatches plus three subtle icon tools (Customization popover for Proportions, Scene, and Hand Style; Sound toggle; Fullscreen/Landscape toggle), and a minimal footer. No score counters, meters, or noisy HUD chrome.
 - **Tactile physical & elemental responsiveness**:
   - Real-time `60×38` WebGL1 deformable body mesh (with Canvas 2D fallback) for fingertip depression, lateral skin/coat drag, directional fur-nap shading, breathing rhythm, and seamless ear-region vertex swiveling/flattening (no hard pasted-on ear seams!).
   - Articulated 9-node spring-chain rear tails mapped with matched semi-realistic tail textures (Pikachu's furry zig-zag lightning bolt, Eevee's fluffy brush tail, Charmander's flame-tipped tail, Squirtle's curled wave tail), plus interactive dorsal-bulb petal sway (Bulbasaur) and forehead-curl bounce (Jigglypuff).
@@ -235,8 +235,10 @@ export interface InteractionSession {
 
 To achieve authentic `pet-the-cat.pages.dev` visual richness (real fur texture, natural lighting, convincing overhead anatomy) with zero runtime network/API dependencies:
 1. **Asset Set (`public/assets/`, optimized `.webp`)**:
-   - `room.webp` (`1517×935` lossy WebP ~90KB): Warm sunlit woven linen cushion photographed straight down from above, soft cushion piping curve at top-left, gentle window sill + sheer curtain corner + diagonal warm afternoon sunbeams.
-   - `hand-open.webp` & `hand-grip.webp` (transparent WebP ~50KB each): Semi-realistic softly lit overhead human right hand (open gentle petting posture & lightly cupped tail-stroking posture) with neutral light-gray knit sleeve cuff extending cleanly to the bottom edge.
+   - Background scenes (`1517×935` lossy WebP, lazy-loaded & cached): `room.webp` (Cushion — default sunlit woven linen), `couch.webp` (cozy corduroy couch with knit throw), `grass.webp` (sunlit meadow grass).
+   - Hand styles (`512×680` transparent WebP, lazy-loaded & cached):
+     - Classic: `hand-open.webp`, `hand-grip.webp` (neutral light-gray knit sleeve).
+     - Dainty (`feminine`): `hand-feminine-open.webp`, `hand-feminine-grip.webp` (cream-ivory cardigan cuff) plus lossless pixel-exact RGBA nail masks (`hand-feminine-open-nails.webp`, `hand-feminine-grip-nails.webp`, encoding R = primary nails alpha, G = ring-finger accent nail alpha, B = glossy specular gleam, A = combined alpha). At runtime, tinted offscreen canvases are generated once per `(pose, pokemonId)` from `spec.nailPolish` (`primary` + `accent` RGB tuples) and cached with zero per-frame pixel work.
    - For each of the 6 Pokémon (`pikachu`, `eevee`, `bulbasaur`, `charmander`, `squirtle`, `jigglypuff`):
      - `<id>-body.webp` (`1024×630` transparent WebP ~70–110KB): Top-down overhead semi-realistic Detective-Pokémon-style creature lying peacefully horizontally facing left (head left, torso center, haunches right, with `>= 22%` transparent top/bottom margin so `widthScale = 1.40` never clips). Ears are seamlessly part of the furred body image (deformed via `EarRegions` vertex weights!).
      - `<id>-tail.webp` (for `pikachu`, `eevee`, `charmander`, `squirtle`; transparent WebP ~25–45KB): Matched semi-realistic top-down tail texture (Pikachu's furred brown-base golden zig-zag lightning bolt, Eevee's fluffy cinnamon-cream brush, Charmander's smooth tapered orange tail, Squirtle's curled blue wave tail) mapped cleanly onto the 9-node spring chain!
@@ -334,6 +336,7 @@ Every layout change (`ResizeObserver`) computes `StageView` across three spaces:
   - Anti-FOUC script wraps `localStorage.getItem('pet-the-pokemon-theme')` in `try/catch`, reads `?theme=light|dark`, and sets `dataset.theme` + `theme-color` before first paint.
 - **URL & `localStorage` Sync**:
   - `?pokemon=<id>` normalized and validated against the 6 `PokemonId`s, defaulting to `'pikachu'`.
+  - `?scene=cushion|couch|grass` and `?hand=classic|feminine` normalized at the boundary, persisted under `pet-the-pokemon.prefs.v1` inside `try/catch`, and synced via `history.replaceState` on user changes.
   - User theme/species changes persist to `localStorage` and sync existing URL query params via `try { history.replaceState(null, '', url); } catch {}`.
   - Proportions persist as percentage schema `{ size: number, width: number }` under `pet-the-pokemon.proportions.v1` inside `try/catch`, restored via `closestStep`.
 - **Accessibility & Reduced Motion**:
@@ -357,9 +360,10 @@ pet-the-thing/
 ├── DESIGN.md
 ├── public/
 │   └── assets/
-│       ├── room.webp
-│       ├── hand-open.webp
-│       ├── hand-grip.webp
+│       ├── room.webp / couch.webp / grass.webp
+│       ├── hand-open.webp / hand-grip.webp
+│       ├── hand-feminine-open.webp / hand-feminine-grip.webp
+│       ├── hand-feminine-open-nails.webp / hand-feminine-grip-nails.webp
 │       ├── pikachu-body.webp / pikachu-tail.webp / pikachu-swatch.webp
 │       ├── eevee-body.webp / eevee-tail.webp / eevee-swatch.webp
 │       ├── bulbasaur-body.webp / bulbasaur-swatch.webp
@@ -367,11 +371,11 @@ pet-the-thing/
 │       ├── squirtle-body.webp / squirtle-tail.webp / squirtle-swatch.webp
 │       └── jigglypuff-body.webp / jigglypuff-swatch.webp
 ├── scripts/
-│   └── matte_assets.py              # Reproducible alpha-matting & WebP optimization script
+│   └── matte_assets.py              # Reproducible alpha-matting, nail masks & WebP optimization
 ├── src/
 │   ├── main.ts
 │   ├── styles.css
-│   ├── core/ (math.ts, types.ts, interaction.ts, proportions.ts)
+│   ├── core/ (math.ts, types.ts, interaction.ts, proportions.ts, preferences.ts)
 │   ├── pokemon/ (registry.ts, assets.ts, particles.ts)
 │   ├── physics/ (bodyMesh.ts, tailPhysics.ts, comfort.ts, electric.ts)
 │   ├── render/ (meshRenderer.ts, tailRenderer.ts, handRenderer.ts, electricRenderer.ts, moonlight.ts, stageRenderer.ts)

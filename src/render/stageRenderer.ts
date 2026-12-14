@@ -9,7 +9,7 @@ import type {
 import type { BodyMesh } from '../physics/bodyMesh';
 import type { ElectricField } from '../physics/electric';
 import type { TailPhysics } from '../physics/tailPhysics';
-import type { CoreAssetBundle, SpeciesAssetBundle } from '../pokemon/assets';
+import type { ActiveHandImages, SpeciesAssetBundle } from '../pokemon/assets';
 import type { ComfortParticles } from '../pokemon/particles';
 import { drawElectricEffects } from './electricRenderer';
 import { HandRenderer, type HandPoseState } from './handRenderer';
@@ -33,7 +33,8 @@ export interface StageFrameState {
   particles: ComfortParticles;
   handPose: HandPoseState;
   reducedMotion: boolean;
-  coreAssets: CoreAssetBundle;
+  sceneImage: HTMLImageElement;
+  handImages: ActiveHandImages;
   speciesAssets: SpeciesAssetBundle;
 }
 
@@ -209,7 +210,8 @@ export class StageRenderer {
       particles,
       handPose,
       reducedMotion,
-      coreAssets,
+      sceneImage,
+      handImages,
       speciesAssets,
     } = frame;
 
@@ -229,9 +231,9 @@ export class StageRenderer {
     ctx.save();
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
 
-    // Layer 1: Sunlit woven linen cushion (always drawn onto #scene)
+    // Layer 1: Background scene (cushion, couch, or sunlit meadow grass)
     ctx.drawImage(
-      coreAssets.room,
+      sceneImage,
       view.roomX,
       view.roomY,
       view.roomW,
@@ -276,8 +278,8 @@ export class StageRenderer {
       ctx,
       view,
       handPose,
-      coreAssets.handOpen,
-      coreAssets.handGrip
+      handImages.open,
+      handImages.grip
     );
 
     // Layer 7: Semi-realistic overhead hand with dynamic sleeveDrop
@@ -285,8 +287,8 @@ export class StageRenderer {
       ctx,
       view,
       handPose,
-      coreAssets.handOpen,
-      coreAssets.handGrip
+      handImages.open,
+      handImages.grip
     );
 
     // Layer 8: Subtle coat-contact fingertip fur fringe

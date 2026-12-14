@@ -1,5 +1,6 @@
 import { clamp, lerp, roomUVToStage } from '../core/math';
 import type { PokemonSpec, StageView, Vec2 } from '../core/types';
+import type { HandDrawable } from '../pokemon/assets';
 
 export interface HandPoseState {
   visible: boolean;
@@ -13,7 +14,9 @@ export interface HandPoseState {
 
 const HAND_SRC_W = 512;
 const HAND_SRC_H = 680;
-const SLEEVE_SPLIT_FRAC = 0.78;
+// Split below the ribbed cuff on both classic gray and dainty ivory sleeves so
+// dynamic sleeveDrop extends only the smooth lower knit past the stage bottom.
+const SLEEVE_SPLIT_FRAC = 0.925;
 const CONTACT_Y_FRAC = 0.23; // Pad center just below fingertips
 
 export class HandRenderer {
@@ -43,8 +46,8 @@ export class HandRenderer {
    * extending cleanly below stageHeight + 24px) into an offscreen buffer.
    */
   private composeHandBuffer(
-    handOpen: HTMLImageElement,
-    handGrip: HTMLImageElement,
+    handOpen: HandDrawable,
+    handGrip: HandDrawable,
     gripBlend: number,
     extraSleeveSrcPx: number
   ): { width: number; height: number } {
@@ -57,7 +60,7 @@ export class HandRenderer {
     const g = this.bufCtx;
     g.clearRect(0, 0, HAND_SRC_W, totalH);
 
-    const drawStretchedSleeve = (img: HTMLImageElement) => {
+    const drawStretchedSleeve = (img: HandDrawable) => {
       const splitY = Math.round(HAND_SRC_H * SLEEVE_SPLIT_FRAC);
       const bottomSrcH = HAND_SRC_H - splitY;
       const bottomDstH = totalH - splitY;
@@ -133,8 +136,8 @@ export class HandRenderer {
     ctx: CanvasRenderingContext2D,
     view: StageView,
     pose: HandPoseState,
-    handOpen: HTMLImageElement,
-    handGrip: HTMLImageElement
+    handOpen: HandDrawable,
+    handGrip: HandDrawable
   ): void {
     if (!pose.visible || pose.opacity <= 0.01) return;
 
@@ -186,8 +189,8 @@ export class HandRenderer {
     ctx: CanvasRenderingContext2D,
     view: StageView,
     pose: HandPoseState,
-    handOpen: HTMLImageElement,
-    handGrip: HTMLImageElement
+    handOpen: HandDrawable,
+    handGrip: HandDrawable
   ): void {
     if (!pose.visible || pose.opacity <= 0.01) return;
 

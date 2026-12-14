@@ -24,14 +24,23 @@ import {
   stageToRoomUV,
 } from './core/math';
 import {
+  parseHandStyle,
+  parseSceneId,
+  resolveInitialPreferences,
+  savePreferences,
+} from './core/preferences';
+import {
   createProportionsState,
   loadProportions,
   saveProportions,
+  type StorageLike,
 } from './core/proportions';
 import type {
   AppDebugSnapshot,
+  HandStyle,
   PokemonId,
   ProportionsState,
+  SceneId,
   StageView,
   ThemeMode,
   Vec2,
@@ -42,11 +51,16 @@ import { ElectricField } from './physics/electric';
 import { TailPhysics } from './physics/tailPhysics';
 import {
   AssetStore,
-  type CoreAssetBundle,
+  type ActiveHandImages,
   type SpeciesAssetBundle,
 } from './pokemon/assets';
 import { ComfortParticles } from './pokemon/particles';
-import { getPokemonSpec, parsePokemonId } from './pokemon/registry';
+import {
+  getPokemonSpec,
+  HAND_STYLES,
+  parsePokemonId,
+  SCENE_SPECS,
+} from './pokemon/registry';
 import type { HandPoseState } from './render/handRenderer';
 import { StageRenderer } from './render/stageRenderer';
 
@@ -56,8 +70,11 @@ const DPR_LADDER = [2, 1.5, 1.25, 1] as const;
 declare global {
   interface Window {
     __petApp?: {
+      getState(): AppDebugSnapshot;
       getSnapshot(): AppDebugSnapshot;
       selectPokemon(id: PokemonId): void;
+      setScene(scene: SceneId): void;
+      setHandStyle(handStyle: HandStyle): void;
       setProportions(sizeStep: number, widthStep: number): void;
       setTheme(theme: ThemeMode): void;
     };
@@ -77,6 +94,14 @@ function syncUrlParam(key: string, value: string): void {
     window.history.replaceState(null, '', url.toString());
   } catch {
     // Ignore history API restrictions in sandboxed/file contexts.
+  }
+}
+
+function getSafeStorage(): StorageLike | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
   }
 }
 
@@ -103,6 +128,12 @@ function main(): void {
   const choiceButtons = Array.from(
     document.querySelectorAll<HTMLButtonElement>('.choices button[data-pokemon]')
   );
+  const sceneButtons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('#proportions-panel button[data-scene]')
+  );
+  const handButtons = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('#proportions-panel button[data-hand]')
+  );
 
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('2D Canvas context unavailable');
@@ -110,6 +141,7 @@ function main(): void {
   const portraitMedia = window.matchMedia('(orientation: portrait)');
   const coarseMedia = window.matchMedia('(any-pointer: coarse)');
   const reducedMotionMedia = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const storage = getSafeStorage();
 
   // State
   let theme: ThemeMode = root.dataset.theme === 'dark' ? 'dark' : 'light';
@@ -118,15 +150,12 @@ function main(): void {
   );
   let selectedId: PokemonId = currentId;
   let spec = getPokemonSpec(currentId);
-  let proportions: ProportionsState = loadProportions(
-    (() => {
-      try {
-        return window.localStorage;
-      } catch {
-        return null;
-      }
-    })()
-  );
+  const initialPrefs = resolveInitialPreferences(window.location.search, storage);
+  let currentScene: SceneId = initialPrefs.scene;
+  let selectedScene: SceneId = currentScene;
+  let currentHandStyle: HandStyle = initialPrefs.handStyle;
+  let selectedHandStyle: HandStyle = currentHandStyle;
+  let proportions: ProportionsState = loadProportions(storage);
 
   const session = createSession(spec);
   const mesh = new BodyMesh();
@@ -138,9 +167,12 @@ function main(): void {
   const renderer = new StageRenderer();
   const sound = new SoundEngine();
 
-  let coreAssets: CoreAssetBundle | null = null;
+  let sceneImage: HTMLImageElement | null = null;
+  let handImages: ActiveHandImages | null = null;
   let speciesAssets: SpeciesAssetBundle | null = null;
   let loadTicket = 0;
+  let sceneTicket = 0;
+  let handTicket = 0;
   let ready = false;
 
   // Monotonic DPR ladder state
@@ -217,6 +249,79 @@ function main(): void {
     stage.setAttribute('aria-label', `Pet ${getPokemonSpec(selectedId).name}`);
   }
 
+  function syncSceneButtons(): void {
+    for (const btn of sceneButtons) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.scene === selectedScene));
+    }
+  }
+
+  function syncHandButtons(): void {
+    for (const btn of handButtons) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.hand === selectedHandStyle));
+    }
+  }
+
+  function persistPreferences(): void {
+    savePreferences(storage, {
+      scene: selectedScene,
+      handStyle: selectedHandStyle,
+    });
+  }
+
+  async function applyScene(
+    nextScene: SceneId,
+    persist: boolean,
+    announceChange = true
+  ): Promise<void> {
+    const ticket = ++sceneTicket;
+    selectedScene = nextScene;
+    syncSceneButtons();
+    if (persist) {
+      persistPreferences();
+      syncUrlParam('scene', nextScene);
+    }
+
+    try {
+      const img = await assets.loadScene(nextScene);
+      if (ticket !== sceneTicket) return;
+      sceneImage = img;
+      currentScene = nextScene;
+      if (announceChange) {
+        announce(`Scene: ${SCENE_SPECS[nextScene].label}`);
+      }
+    } catch {
+      if (ticket !== sceneTicket) return;
+      announce(`Could not load ${SCENE_SPECS[nextScene].label} scene.`);
+    }
+  }
+
+  async function applyHandStyle(
+    nextStyle: HandStyle,
+    persist: boolean,
+    announceChange = true
+  ): Promise<void> {
+    const ticket = ++handTicket;
+    selectedHandStyle = nextStyle;
+    syncHandButtons();
+    if (persist) {
+      persistPreferences();
+      syncUrlParam('hand', nextStyle);
+    }
+
+    try {
+      const loaded = await assets.loadHandImages(nextStyle, spec);
+      if (ticket !== handTicket) return;
+      handImages = assets.getCachedHandImages(nextStyle, spec) ?? loaded;
+      currentHandStyle = nextStyle;
+      if (announceChange) {
+        announce(`Hand: ${HAND_STYLES[nextStyle].label}`);
+      }
+    } catch {
+      if (ticket !== handTicket) return;
+      announce(`Could not load ${HAND_STYLES[nextStyle].label} hand.`);
+    }
+  }
+
   function measureView(forceResizeReset = false): void {
     const rect = stage.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return;
@@ -287,6 +392,10 @@ function main(): void {
 
   async function loadAndActivate(id: PokemonId, syncUrl: boolean): Promise<void> {
     const ticket = ++loadTicket;
+    const reqScene = selectedScene;
+    const reqHandStyle = selectedHandStyle;
+    const reqSceneTicket = sceneTicket;
+    const reqHandTicket = handTicket;
     const nextSpec = getPokemonSpec(id);
     selectedId = id;
     syncChoiceButtons();
@@ -296,8 +405,9 @@ function main(): void {
 
     retryBtn.hidden = true;
     try {
-      const [core, spAssets] = await Promise.all([
-        assets.loadCore(),
+      const [loadedScene, loadedHand, spAssets] = await Promise.all([
+        assets.loadScene(reqScene),
+        assets.loadHandImages(reqHandStyle, nextSpec),
         assets.loadSpecies(nextSpec),
       ]);
       if (ticket !== loadTicket) return;
@@ -305,8 +415,21 @@ function main(): void {
       // Commit spec & assets atomically so rAF never pairs nextSpec with previous species' texture
       currentId = id;
       spec = nextSpec;
-      coreAssets = core;
       speciesAssets = spAssets;
+
+      if (sceneImage === null || reqSceneTicket === sceneTicket) {
+        sceneImage = loadedScene;
+        currentScene = reqScene;
+      }
+
+      if (handImages === null || reqHandTicket === handTicket) {
+        handImages =
+          assets.getCachedHandImages(reqHandStyle, nextSpec) ?? loadedHand;
+        currentHandStyle = reqHandStyle;
+      } else {
+        void applyHandStyle(selectedHandStyle, false, false);
+      }
+
       resetSession(session, nextSpec);
       comfort.reset();
       electric.reset();
@@ -515,6 +638,22 @@ function main(): void {
     setProportions(proportions.sizeStep, Number(widthSlider.value));
   });
 
+  for (const btn of sceneButtons) {
+    const nextScene = parseSceneId(btn.dataset.scene);
+    bindTapButton(btn, () => {
+      if (nextScene === selectedScene && sceneImage !== null) return;
+      void applyScene(nextScene, true);
+    });
+  }
+
+  for (const btn of handButtons) {
+    const nextStyle = parseHandStyle(btn.dataset.hand);
+    bindTapButton(btn, () => {
+      if (nextStyle === selectedHandStyle && handImages !== null) return;
+      void applyHandStyle(nextStyle, true);
+    });
+  }
+
   // Sound toggle (gesture-unlocked Web Audio)
   bindTapButton(soundBtn, () => {
     void sound.toggle(spec).then((enabled) => {
@@ -611,36 +750,49 @@ function main(): void {
   applyTheme(theme, false);
   syncProportionsUI();
   syncChoiceButtons();
+  syncSceneButtons();
+  syncHandButtons();
   syncExpandIcon();
   measureView(true);
 
+  const getStateSnapshot = (): AppDebugSnapshot => {
+    const m = session.mode;
+    return {
+      pokemon: currentId,
+      scene: currentScene,
+      handStyle: currentHandStyle,
+      theme,
+      mode: m.kind,
+      pad: m.kind === 'away' ? null : { u: m.pad.u, v: m.pad.v },
+      pressure: handPressure,
+      altitude: handAltitude,
+      comfort: comfort.comfort,
+      staticCharge: electric.staticCharge,
+      activeElectricArcs: electric.activeArcCount,
+      proportions: {
+        sizeStep: proportions.sizeStep,
+        widthStep: proportions.widthStep,
+        sizePercent: proportions.sizePercent,
+        widthPercent: proportions.widthPercent,
+      },
+      soundEnabled: sound.isEnabled,
+      rendererKind: renderer.rendererKind,
+      ready,
+    };
+  };
+
   // Expose read-only verification hook for headless Chrome E2E assertions
   window.__petApp = {
-    getSnapshot(): AppDebugSnapshot {
-      const m = session.mode;
-      return {
-        pokemon: currentId,
-        theme,
-        mode: m.kind,
-        pad: m.kind === 'away' ? null : { u: m.pad.u, v: m.pad.v },
-        pressure: handPressure,
-        altitude: handAltitude,
-        comfort: comfort.comfort,
-        staticCharge: electric.staticCharge,
-        activeElectricArcs: electric.activeArcCount,
-        proportions: {
-          sizeStep: proportions.sizeStep,
-          widthStep: proportions.widthStep,
-          sizePercent: proportions.sizePercent,
-          widthPercent: proportions.widthPercent,
-        },
-        soundEnabled: sound.isEnabled,
-        rendererKind: renderer.rendererKind,
-        ready,
-      };
-    },
+    getState: getStateSnapshot,
+    getSnapshot: getStateSnapshot,
     selectPokemon(id: PokemonId) {
       void loadAndActivate(parsePokemonId(id), true);
+    },
+    setScene(scene: SceneId) {
+      void applyScene(parseSceneId(scene), true);
+    },
+    setHandStyle(handStyle: HandStyle) {
+      void applyHandStyle(parseHandStyle(handStyle), true);
     },
     setProportions(sizeStep: number, widthStep: number) {
       setProportions(sizeStep, widthStep);
@@ -662,7 +814,7 @@ function main(): void {
     const dt = clamp(rawDtMs / 1000, 0.001, 0.05);
     simTime += dt;
 
-    if (ready && coreAssets && speciesAssets) {
+    if (ready && sceneImage && handImages && speciesAssets) {
       const reducedMotion = reducedMotionMedia.matches;
       const interactionCtx = makeInteractionContext();
       stepInteraction(session, dt, interactionCtx, reducedMotion);
@@ -847,7 +999,8 @@ function main(): void {
         particles,
         handPose,
         reducedMotion,
-        coreAssets,
+        sceneImage,
+        handImages,
         speciesAssets,
       });
 

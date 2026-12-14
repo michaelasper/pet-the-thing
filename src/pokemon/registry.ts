@@ -1,4 +1,11 @@
-import type { PokemonId, PokemonSpec } from '../core/types';
+import type {
+  HandStyle,
+  HandStyleSpec,
+  PokemonId,
+  PokemonSpec,
+  SceneId,
+  SceneSpec,
+} from '../core/types';
 
 export const POKEMON_ORDER: readonly PokemonId[] = [
   'pikachu',
@@ -10,6 +17,56 @@ export const POKEMON_ORDER: readonly PokemonId[] = [
 ] as const;
 
 export const DEFAULT_POKEMON_ID: PokemonId = 'pikachu';
+
+export const SCENE_ORDER: readonly SceneId[] = [
+  'cushion',
+  'couch',
+  'grass',
+] as const;
+
+export const DEFAULT_SCENE_ID: SceneId = 'cushion';
+
+export const SCENE_SPECS: Readonly<Record<SceneId, SceneSpec>> = {
+  cushion: {
+    id: 'cushion',
+    label: 'Cushion',
+    asset: './assets/room.webp',
+  },
+  couch: {
+    id: 'couch',
+    label: 'Couch',
+    asset: './assets/couch.webp',
+  },
+  grass: {
+    id: 'grass',
+    label: 'Grass',
+    asset: './assets/grass.webp',
+  },
+};
+
+export const HAND_STYLE_ORDER: readonly HandStyle[] = [
+  'classic',
+  'feminine',
+] as const;
+
+export const DEFAULT_HAND_STYLE: HandStyle = 'classic';
+
+export const HAND_STYLES: Readonly<Record<HandStyle, HandStyleSpec>> = {
+  classic: {
+    id: 'classic',
+    label: 'Classic',
+    openAsset: './assets/hand-open.webp',
+    gripAsset: './assets/hand-grip.webp',
+  },
+  feminine: {
+    id: 'feminine',
+    label: 'Dainty',
+    openAsset: './assets/hand-feminine-open.webp',
+    gripAsset: './assets/hand-feminine-grip.webp',
+    openNailsAsset: './assets/hand-feminine-open-nails.webp',
+    gripNailsAsset: './assets/hand-feminine-grip-nails.webp',
+  },
+};
 
 export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
   pikachu: {
@@ -71,6 +128,10 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.78,
     particleKind: 'sparks',
     fringeColor: '#e4b342',
+    nailPolish: {
+      primary: [244, 198, 36],
+      accent: [220, 58, 42],
+    },
     audio: {
       purrPulseHz: 25,
       humFreq: 196,
@@ -124,6 +185,10 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 1.0,
     particleKind: 'fluff',
     fringeColor: '#ba783b',
+    nailPolish: {
+      primary: [184, 118, 60],
+      accent: [239, 224, 194],
+    },
     audio: {
       purrPulseHz: 24,
       humFreq: 164,
@@ -170,6 +235,10 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.45,
     particleKind: 'pollen',
     fringeColor: '#6b9a43',
+    nailPolish: {
+      primary: [91, 181, 159],
+      accent: [63, 140, 77],
+    },
     audio: {
       purrPulseHz: 22,
       humFreq: 138,
@@ -214,6 +283,10 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.18,
     particleKind: 'embers',
     fringeColor: '#eb7d37',
+    nailPolish: {
+      primary: [236, 122, 50],
+      accent: [246, 184, 59],
+    },
     audio: {
       purrPulseHz: 26,
       humFreq: 174,
@@ -260,6 +333,10 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.12,
     particleKind: 'bubbles',
     fringeColor: '#9c5a30',
+    nailPolish: {
+      primary: [110, 192, 222],
+      accent: [156, 89, 46],
+    },
     audio: {
       purrPulseHz: 23,
       humFreq: 185,
@@ -306,6 +383,10 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.65,
     particleKind: 'notes',
     fringeColor: '#efb6c7',
+    nailPolish: {
+      primary: [242, 165, 188],
+      accent: [103, 183, 173],
+    },
     audio: {
       purrPulseHz: 27,
       humFreq: 232,

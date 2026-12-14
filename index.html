@@ -64,10 +64,10 @@
         <button data-pokemon="jigglypuff" aria-label="Jigglypuff" aria-pressed="false"><span class="coat" style="background-image:url('./assets/jigglypuff-swatch.webp')" aria-hidden="true"></span></button>
       </div>
       <div class="tools">
-        <button id="proportions-toggle" class="icon-button" aria-label="Adjust Pokémon proportions" aria-expanded="false" aria-controls="proportions-panel">
+        <button id="proportions-toggle" class="icon-button" aria-label="Customize proportions, scene, and hand" aria-expanded="false" aria-controls="proportions-panel">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#adjust"/></svg>
         </button>
-        <div id="proportions-panel" role="group" aria-label="Pokémon proportions" hidden>
+        <div id="proportions-panel" role="group" aria-label="Customize proportions, scene, and hand" hidden>
           <div class="proportion-row">
             <svg aria-hidden="true" viewBox="0 0 32 32"><use href="#shape-pika" transform="translate(16 16) scale(.65) translate(-16 -16)"/></svg>
             <input id="pokemon-size" type="range" aria-label="Pokémon size" min="0" max="10" step="1" value="5" aria-valuetext="100%">
@@ -77,6 +77,23 @@
             <svg aria-hidden="true" viewBox="0 0 32 32"><use href="#pika-tail"/><ellipse cx="16" cy="18.6" rx="4.7" ry="8.4"/><use href="#pika-head"/></svg>
             <input id="pokemon-width" type="range" aria-label="Pokémon chonk" min="0" max="10" step="1" value="5" aria-valuetext="100%">
             <svg aria-hidden="true" viewBox="0 0 32 32"><use href="#pika-tail"/><ellipse cx="16" cy="18.6" rx="10.2" ry="8.4"/><use href="#pika-head"/></svg>
+          </div>
+          <div class="pref-section">
+            <div class="pref-row">
+              <span class="pref-label" aria-hidden="true">Scene</span>
+              <div class="segmented" role="group" aria-label="Background scene">
+                <button type="button" data-scene="cushion" aria-pressed="true">Cushion</button>
+                <button type="button" data-scene="couch" aria-pressed="false">Couch</button>
+                <button type="button" data-scene="grass" aria-pressed="false">Grass</button>
+              </div>
+            </div>
+            <div class="pref-row">
+              <span class="pref-label" aria-hidden="true">Hand</span>
+              <div class="segmented" role="group" aria-label="Hand style">
+                <button type="button" data-hand="classic" aria-pressed="true">Classic</button>
+                <button type="button" data-hand="feminine" aria-pressed="false">Dainty</button>
+              </div>
+            </div>
           </div>
         </div>
         <button id="sound" class="icon-button" role="switch" aria-label="Petting, purr, and electric static audio" aria-checked="false">

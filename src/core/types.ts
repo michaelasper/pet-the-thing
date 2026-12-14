@@ -18,6 +18,37 @@ export type InputSource = 'mouse' | 'touch' | 'pen' | 'keyboard';
 
 export type ThemeMode = 'light' | 'dark';
 
+export type SceneId = 'cushion' | 'couch' | 'grass';
+
+export type HandStyle = 'classic' | 'feminine';
+
+export type RgbTuple = readonly [number, number, number];
+
+export interface NailPolishSpec {
+  primary: RgbTuple;
+  accent: RgbTuple;
+}
+
+export interface SceneSpec {
+  id: SceneId;
+  label: string;
+  asset: string;
+}
+
+export interface HandStyleSpec {
+  id: HandStyle;
+  label: string;
+  openAsset: string;
+  gripAsset: string;
+  openNailsAsset?: string;
+  gripNailsAsset?: string;
+}
+
+export interface UserPreferences {
+  scene: SceneId;
+  handStyle: HandStyle;
+}
+
 export interface Vec2 {
   u: number;
   v: number;
@@ -119,6 +150,7 @@ export interface PokemonSpec {
   furNapStrength: number;
   particleKind: 'sparks' | 'fluff' | 'pollen' | 'embers' | 'bubbles' | 'notes';
   fringeColor: string;
+  nailPolish: NailPolishSpec;
   audio: PokemonAudioProfile;
 }
 
@@ -220,6 +252,8 @@ export interface TailInteractionInfo {
 
 export interface AppDebugSnapshot {
   pokemon: PokemonId;
+  scene: SceneId;
+  handStyle: HandStyle;
   theme: ThemeMode;
   mode: HandMode['kind'];
   pad: Vec2 | null;
