@@ -18,7 +18,6 @@ import {
   SIZE_STOPS,
   WIDTH_STOPS,
 } from '../src/core/proportions';
-import { applySalonNailPolish } from '../src/pokemon/assets';
 import {
   DEFAULT_HAND_STYLE,
   DEFAULT_POKEMON_ID,
@@ -212,7 +211,7 @@ describe('Pokemon registry & proportions', () => {
     });
   });
 
-  it('defines valid SCENE_SPECS, HAND_STYLES, and nailPolish RGB tuples for all 6 Pokémon', () => {
+  it('defines valid SCENE_SPECS and HAND_STYLES', () => {
     expect(DEFAULT_SCENE_ID).toBe('cushion');
     expect(SCENE_ORDER).toEqual(['cushion', 'couch', 'grass']);
     for (const id of SCENE_ORDER) {
@@ -228,54 +227,5 @@ describe('Pokemon registry & proportions', () => {
     expect(HAND_STYLES.classic.gripAsset).toBe('./assets/hand-grip.webp');
     expect(HAND_STYLES.feminine.openAsset).toBe('./assets/hand-feminine-open.webp');
     expect(HAND_STYLES.feminine.gripAsset).toBe('./assets/hand-feminine-grip.webp');
-    expect(HAND_STYLES.feminine.openNailsAsset).toBe(
-      './assets/hand-feminine-open-nails.webp'
-    );
-    expect(HAND_STYLES.feminine.gripNailsAsset).toBe(
-      './assets/hand-feminine-grip-nails.webp'
-    );
-
-    for (const id of POKEMON_ORDER) {
-      const { primary, accent } = POKEMON_REGISTRY[id].nailPolish;
-      for (const tuple of [primary, accent]) {
-        expect(tuple).toHaveLength(3);
-        for (const ch of tuple) {
-          expect(Number.isInteger(ch)).toBe(true);
-          expect(ch).toBeGreaterThanOrEqual(0);
-          expect(ch).toBeLessThanOrEqual(255);
-        }
-      }
-    }
-  });
-
-  it('applies salon nail polish to primary and accent nails while preserving skin and alpha', () => {
-    // 3 pixels: [skin (no mask), primary nail with specular, accent nail]
-    const hand = new Uint8ClampedArray([
-      210, 170, 140, 255, // skin
-      235, 235, 235, 255, // pearl nail (luma/235 = 1.0)
-      235, 235, 235, 240, // accent pearl nail with alpha 240
-    ]);
-    const mask = new Uint8ClampedArray([
-      0, 0, 0, 0,
-      255, 0, 128, 255, // primary nail + specular
-      0, 255, 0, 255, // ring-finger accent nail
-    ]);
-    const polish = POKEMON_REGISTRY.pikachu.nailPolish;
-    const result = applySalonNailPolish(hand, mask, polish);
-
-    // Skin pixel untouched
-    expect(Array.from(result.slice(0, 4))).toEqual([210, 170, 140, 255]);
-
-    // Primary nail tinted yellow with glossy specular boost, alpha preserved
-    expect(result[4]).toBeGreaterThan(240);
-    expect(result[5]).toBeGreaterThan(220);
-    expect(result[6]).toBeLessThan(120);
-    expect(result[7]).toBe(255);
-
-    // Accent nail tinted Pikachu red, alpha preserved at 240
-    expect(result[8]).toBeGreaterThan(200);
-    expect(result[9]).toBeLessThan(90);
-    expect(result[10]).toBeLessThan(80);
-    expect(result[11]).toBe(240);
   });
 });

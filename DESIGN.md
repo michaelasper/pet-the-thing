@@ -236,7 +236,8 @@ To achieve authentic `pet-the-cat.pages.dev` visual richness (real fur texture, 
    - Background scenes (`1517×935` lossy WebP, lazy-loaded & cached): `room.webp` (Cushion — default sunlit woven linen), `couch.webp` (cozy corduroy couch with knit throw), `grass.webp` (sunlit meadow grass).
    - Hand styles (`512×680` transparent WebP, lazy-loaded & cached):
      - Classic: `hand-open.webp`, `hand-grip.webp` (neutral light-gray knit sleeve).
-     - Dainty (`feminine`): `hand-feminine-open.webp`, `hand-feminine-grip.webp` (cream-ivory cardigan cuff) plus lossless pixel-exact RGBA nail masks (`hand-feminine-open-nails.webp`, `hand-feminine-grip-nails.webp`, encoding R = primary nails alpha, G = ring-finger accent nail alpha, B = glossy specular gleam, A = combined alpha). At runtime, tinted offscreen canvases are generated once per `(pose, pokemonId)` from `spec.nailPolish` (`primary` + `accent` RGB tuples) and cached with zero per-frame pixel work.
+     - Dainty (`feminine`) uses `hand-feminine-open.webp` and `hand-feminine-grip.webp` with the cream cardigan cuff. Only Dainty loads `hand-feminine-manicures.webp`. Each row holds one companion's open and grip decals. `AssetStore` draws each decal over its hand with `source-atop` to preserve hand alpha. It caches both canvases per companion.
+     - Run `uv run --with pillow python scripts/manicures.py` to rebuild the lossless sheet and `src/pokemon/manicures.json`. The manifest maps companion IDs to rows and places each 232×168 crop at (128, 36). The generator uses the original `hand-feminine-*-nails.webp` masks. Red plus green sets coverage after downsampling. Blue supplies the gloss. Run `uv run --with pillow python tests/test_manicures.py` to compare every decal against the original masks.
    - For each of the 6 Pokémon (`pikachu`, `eevee`, `bulbasaur`, `charmander`, `squirtle`, `jigglypuff`):
      - `<id>-body.webp` (`1024×630` transparent WebP ~70–110KB): Top-down overhead semi-realistic Detective-Pokémon-style creature lying peacefully horizontally facing left (head left, torso center, haunches right, with `>= 22%` transparent top/bottom margin so `widthScale = 1.40` never clips). Ears are seamlessly part of the furred body image (deformed via `EarRegions` vertex weights!).
      - `<id>-tail.webp` (for `pikachu`, `eevee`, `charmander`, `squirtle`; transparent WebP ~25–45KB): Matched semi-realistic top-down tail texture (Pikachu's furred brown-base golden zig-zag lightning bolt, Eevee's fluffy cinnamon-cream brush, Charmander's smooth tapered orange tail, Squirtle's curled blue wave tail) mapped cleanly onto the 9-node spring chain!
@@ -374,6 +375,7 @@ pet-the-thing/
 │       ├── hand-open.webp / hand-grip.webp
 │       ├── hand-feminine-open.webp / hand-feminine-grip.webp
 │       ├── hand-feminine-open-nails.webp / hand-feminine-grip-nails.webp
+│       ├── hand-feminine-manicures.webp
 │       ├── pikachu-body.webp / pikachu-tail.webp / pikachu-swatch.webp
 │       ├── eevee-body.webp / eevee-tail.webp / eevee-swatch.webp
 │       ├── bulbasaur-body.webp / bulbasaur-swatch.webp
@@ -382,6 +384,7 @@ pet-the-thing/
 │       └── jigglypuff-body.webp / jigglypuff-swatch.webp
 ├── scripts/
 │   ├── measure-audio.html           # OfflineAudioContext checks
+│   ├── manicures.py                 # Dainty nail sheet and crop manifest
 │   └── matte_assets.py              # Reproducible alpha-matting, nail masks & WebP optimization
 ├── src/
 │   ├── main.ts

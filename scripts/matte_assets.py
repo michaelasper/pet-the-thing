@@ -13,6 +13,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
 
+import manicures
+
 RAW_DIR = Path("/tmp/raw-assets")
 OUT_DIR = Path("public/assets")
 PREVIEW_PATH = Path("/tmp/assets-preview.png")
@@ -275,36 +277,6 @@ def extract_feminine_nail_mask(hand_rgba: Image.Image) -> Image.Image:
     return Image.fromarray(out, mode="RGBA")
 
 
-def apply_nail_polish_preview(
-    hand: Image.Image,
-    mask: Image.Image,
-    primary_rgb: tuple[int, int, int],
-    accent_rgb: tuple[int, int, int],
-) -> Image.Image:
-    """Preview helper matching runtime salon polish tinting."""
-    h_arr = np.asarray(hand, dtype=np.float32)
-    m_arr = np.asarray(mask, dtype=np.float32) / 255.0
-    p_a = m_arr[:, :, 0:1]
-    ac_a = m_arr[:, :, 1:2]
-    spec = m_arr[:, :, 2:3]
-    comb = np.clip(p_a + ac_a, 0.0, 1.0)
-
-    # Preserve underlying nail shading/curvature via luminance factor
-    base_luma = (0.299 * h_arr[:, :, 0:1] + 0.587 * h_arr[:, :, 1:2] + 0.114 * h_arr[:, :, 2:3]) / 235.0
-    shade = np.clip(base_luma, 0.55, 1.12)
-
-    p_col = np.array(primary_rgb, dtype=np.float32)[None, None, :] * shade
-    ac_col = np.array(accent_rgb, dtype=np.float32)[None, None, :] * shade
-
-    nail_rgb = np.where(ac_a > p_a, ac_col, p_col)
-    # Add glossy gel topcoat white specular gleam
-    nail_rgb = np.clip(nail_rgb + spec * 115.0, 0, 255)
-
-    out = h_arr.copy()
-    out[:, :, :3] = h_arr[:, :, :3] * (1.0 - comb * 0.92) + nail_rgb * (comb * 0.92)
-    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), mode="RGBA")
-
-
 def make_swatch(body: Image.Image, u: float, v: float, box_frac: float = 0.20) -> Image.Image:
     w, h = body.size
     side = round(min(w, h) * box_frac)
@@ -329,7 +301,6 @@ def main() -> None:
 
     # 2. Classic + Dainty Feminine Hands (open & grip) + pixel-exact nail masks
     hands = {}
-    nail_masks = {}
     for hname in ("hand-open", "hand-grip", "hand-feminine-open", "hand-feminine-grip"):
         raw = Image.open(RAW_DIR / f"{hname}.png")
         matted = matte_chroma(raw, "green", t_lo=10.0, t_hi=46.0)
@@ -341,7 +312,6 @@ def main() -> None:
         if hname.startswith("hand-feminine-"):
             nmask = extract_feminine_nail_mask(framed)
             nmask.save(OUT_DIR / f"{hname}-nails.webp", "WEBP", lossless=True, method=6)
-            nail_masks[hname] = nmask
             print(f"Saved {hname}-nails.webp")
 
     # 3. 6 Pokémon bodies, tails, and swatches (with tightened anti-halo fur matting)
@@ -378,16 +348,17 @@ def main() -> None:
 
     Path("/tmp/assets-meta.json").write_text(json.dumps(metadata, indent=2))
 
-    # 4. Visual verification sheet: scenes + feminine hands with Pokémon-matched salon nails!
+    # 4. Preview the same decals used in the game.
+    decals = manicures.generate()
     cell_w, cell_h = 640, 395
     sheet = Image.new("RGB", (cell_w * 2, cell_h * 2), (251, 245, 236))
     demos = [
-        ("PIKACHU · COUCH · DAINTY NAILS", "couch", "pikachu", (244, 198, 36), (220, 58, 42)),
-        ("BULBASAUR · GRASS · DAINTY NAILS", "grass", "bulbasaur", (91, 181, 159), (63, 140, 77)),
-        ("JIGGLYPUFF · CUSHION · DAINTY NAILS", "room", "jigglypuff", (242, 165, 188), (103, 183, 173)),
-        ("PIKACHU · GRASS · GRIP NAILS", "grass", "pikachu", (244, 198, 36), (220, 58, 42)),
+        ("PIKACHU · COUCH · DAINTY NAILS", "couch", "pikachu", "open"),
+        ("BULBASAUR · GRASS · DAINTY NAILS", "grass", "bulbasaur", "open"),
+        ("JIGGLYPUFF · CUSHION · DAINTY NAILS", "room", "jigglypuff", "open"),
+        ("PIKACHU · GRASS · GRIP NAILS", "grass", "pikachu", "grip"),
     ]
-    for idx, (label, sname, pid, pcol, acol) in enumerate(demos):
+    for idx, (label, sname, pid, pose) in enumerate(demos):
         tile = scenes[sname].resize((cell_w, cell_h), Image.Resampling.LANCZOS).convert("RGBA")
         if pid in tails:
             tw = round(cell_w * 0.25)
@@ -395,8 +366,10 @@ def main() -> None:
             ts = tails[pid].resize((tw, th), Image.Resampling.LANCZOS)
             tile.alpha_composite(ts, (round(cell_w * 0.68), round(cell_h * 0.50 - th * 0.5)))
         tile.alpha_composite(bodies[pid].resize((cell_w, cell_h), Image.Resampling.LANCZOS), (0, 0))
-        hkey = "hand-feminine-grip" if idx == 3 else "hand-feminine-open"
-        polished = apply_nail_polish_preview(hands[hkey], nail_masks[hkey], pcol, acol)
+        hand = hands[f"hand-feminine-{pose}"]
+        polished = hand.copy()
+        polished.alpha_composite(decals[pid, pose], (manicures.X, manicures.Y))
+        polished.putalpha(hand.getchannel("A"))
         hw = round(cell_w * 0.28)
         hh = round(hw * 680 / 512)
         tile.alpha_composite(polished.resize((hw, hh), Image.Resampling.LANCZOS), (round(cell_w * 0.34), round(cell_h * 0.36)))

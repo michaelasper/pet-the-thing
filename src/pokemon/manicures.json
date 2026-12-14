@@ -1,0 +1,15 @@
+{
+  "asset": "./assets/hand-feminine-manicures.webp",
+  "x": 128,
+  "y": 36,
+  "width": 232,
+  "height": 168,
+  "rows": {
+    "pikachu": 0,
+    "eevee": 1,
+    "bulbasaur": 2,
+    "charmander": 3,
+    "squirtle": 4,
+    "jigglypuff": 5
+  }
+}

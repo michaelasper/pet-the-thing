@@ -63,8 +63,6 @@ export const HAND_STYLES: Readonly<Record<HandStyle, HandStyleSpec>> = {
     label: 'Dainty',
     openAsset: './assets/hand-feminine-open.webp',
     gripAsset: './assets/hand-feminine-grip.webp',
-    openNailsAsset: './assets/hand-feminine-open-nails.webp',
-    gripNailsAsset: './assets/hand-feminine-grip-nails.webp',
   },
 };
 
@@ -128,10 +126,6 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.78,
     particleKind: 'sparks',
     fringeColor: '#e4b342',
-    nailPolish: {
-      primary: [244, 198, 36],
-      accent: [220, 58, 42],
-    },
     audio: {
       purr: [1.22, 560],
       body: [1.04, 4600],
@@ -183,10 +177,6 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 1.0,
     particleKind: 'fluff',
     fringeColor: '#ba783b',
-    nailPolish: {
-      primary: [184, 118, 60],
-      accent: [239, 224, 194],
-    },
     audio: {
       purr: [1.03, 480],
       body: [0.96, 3900],
@@ -230,10 +220,6 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.45,
     particleKind: 'pollen',
     fringeColor: '#6b9a43',
-    nailPolish: {
-      primary: [91, 181, 159],
-      accent: [63, 140, 77],
-    },
     audio: {
       purr: [0.72, 310],
       body: [0.84, 1600],
@@ -275,10 +261,6 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.18,
     particleKind: 'embers',
     fringeColor: '#eb7d37',
-    nailPolish: {
-      primary: [236, 122, 50],
-      accent: [246, 184, 59],
-    },
     audio: {
       purr: [0.85, 390],
       body: [0.90, 1900],
@@ -322,10 +304,6 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.12,
     particleKind: 'bubbles',
     fringeColor: '#9c5a30',
-    nailPolish: {
-      primary: [110, 192, 222],
-      accent: [156, 89, 46],
-    },
     audio: {
       purr: [0.92, 350],
       body: [0.88, 1750],
@@ -369,10 +347,6 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.65,
     particleKind: 'notes',
     fringeColor: '#efb6c7',
-    nailPolish: {
-      primary: [242, 165, 188],
-      accent: [103, 183, 173],
-    },
     audio: {
       purr: [1.14, 430],
       body: [0.80, 2200],
