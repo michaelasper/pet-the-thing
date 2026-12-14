@@ -184,7 +184,7 @@ function main(): void {
   let handGripBlend = 0;
   let handYaw = 0;
   let handOpacity = 1;
-  let prevPad: Vec2 = { ...initialSpec.homePad };
+  let prevPad: Vec2 | null = null;
   let strokeVelU = 0;
   let strokeVelV = 0;
   let smoothedSpeed = 0;
@@ -240,7 +240,7 @@ function main(): void {
       handGripBlend = 0;
       handYaw = 0;
       handOpacity = 1;
-      prevPad = { ...nextSpec.homePad };
+      prevPad = null;
       strokeVelU = 0;
       strokeVelV = 0;
       smoothedSpeed = 0;
@@ -695,17 +695,19 @@ function main(): void {
 
       // Velocity & speed (decayed cleanly to 0 every rAF when stationary!)
       if (currentPad && activeStroke) {
-        const instVelU = (currentPad.u - prevPad.u) / Math.max(0.004, dt);
-        const instVelV = (currentPad.v - prevPad.v) / Math.max(0.004, dt);
-        const vAlpha = expSmoothing(dt, 0.055);
-        strokeVelU = lerp(strokeVelU, clamp(instVelU, -1.6, 1.6), vAlpha);
-        strokeVelV = lerp(strokeVelV, clamp(instVelV, -1.6, 1.6), vAlpha);
+        if (prevPad) {
+          const instVelU = (currentPad.u - prevPad.u) / Math.max(0.004, dt);
+          const instVelV = (currentPad.v - prevPad.v) / Math.max(0.004, dt);
+          const vAlpha = expSmoothing(dt, 0.055);
+          strokeVelU = lerp(strokeVelU, clamp(instVelU, -1.6, 1.6), vAlpha);
+          strokeVelV = lerp(strokeVelV, clamp(instVelV, -1.6, 1.6), vAlpha);
+        }
         prevPad = { ...currentPad };
       } else {
         const decay = Math.exp(-dt / 0.075);
         strokeVelU *= decay;
         strokeVelV *= decay;
-        if (currentPad) prevPad = { ...currentPad };
+        prevPad = null;
       }
 
       const instSpeed = isoLen(strokeVelU, strokeVelV);

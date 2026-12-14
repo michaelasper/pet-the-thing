@@ -310,13 +310,36 @@ describe('SoundEngine', () => {
     targets: number[] = [];
     get value() { return this.targets.at(-1) ?? 0; }
     set value(v: number) { this.setValueAtTime(v); }
-    setValueAtTime(v: number, ...times: number[]) {
-      if (![v, ...times].every(Number.isFinite)) throw Error('Non-finite automation');
+    setValueAtTime(v: number, startTime = 0) {
+      if (!Number.isFinite(v) || !Number.isFinite(startTime) || startTime < 0) {
+        throw new RangeError('Invalid setValueAtTime automation');
+      }
       this.targets.push(v);
     }
-    setTargetAtTime = this.setValueAtTime;
-    linearRampToValueAtTime = this.setValueAtTime;
-    exponentialRampToValueAtTime = this.setValueAtTime;
+    setTargetAtTime(v: number, startTime: number, timeConstant: number) {
+      if (
+        !Number.isFinite(v) ||
+        !Number.isFinite(startTime) ||
+        !Number.isFinite(timeConstant) ||
+        startTime < 0 ||
+        timeConstant <= 0
+      ) {
+        throw new RangeError('Invalid setTargetAtTime automation');
+      }
+      this.targets.push(v);
+    }
+    linearRampToValueAtTime(v: number, endTime: number) {
+      if (!Number.isFinite(v) || !Number.isFinite(endTime) || endTime < 0) {
+        throw new RangeError('Invalid linearRampToValueAtTime automation');
+      }
+      this.targets.push(v);
+    }
+    exponentialRampToValueAtTime(v: number, endTime: number) {
+      if (!Number.isFinite(v) || !Number.isFinite(endTime) || v <= 0 || endTime < 0) {
+        throw new RangeError('Invalid exponentialRampToValueAtTime automation');
+      }
+      this.targets.push(v);
+    }
     cancelScheduledValues() {}
   }
 
