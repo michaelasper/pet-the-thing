@@ -1,4 +1,5 @@
 import { StrokeSynth, type SoundFrameInput } from './strokeSynth';
+import { loadTextures } from './texture';
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -86,16 +87,23 @@ export class SoundEngine {
   private restoreMasterGainIfRunning(): void {
     if (!this.ctx || !this.masterGain) return;
     if (this.enabled && !document.hidden && this.ctx.state === 'running') {
+      this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
       this.masterGain.gain.setTargetAtTime(1, this.ctx.currentTime, 0.04);
     }
   }
 
-  private syncVisibility(): void {
+  private mute(): void {
+    this.synth?.release();
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
+    this.masterGain.gain.setTargetAtTime(0, now, 0.025);
+    this.masterGain.gain.setValueAtTime(0, now + 0.2);
+  }
+
+  private syncVisibility(): void {
+    if (!this.ctx || !this.masterGain) return;
     if (document.hidden) {
-      this.synth?.release();
-      this.masterGain.gain.setTargetAtTime(0, now, 0.025);
+      this.mute();
       return;
     }
 
@@ -103,7 +111,7 @@ export class SoundEngine {
 
     const state = this.ctx.state as string;
     if (state === 'running') {
-      this.masterGain.gain.setTargetAtTime(1, now, 0.04);
+      this.restoreMasterGainIfRunning();
     } else if (state === 'suspended' || state === 'interrupted') {
       this.attachGestureResume();
       void this.ctx.resume().then(() => {
@@ -126,7 +134,9 @@ export class SoundEngine {
     masterGain.gain.setValueAtTime(0, now);
     masterGain.connect(ctx.destination);
 
-    this.synth = new StrokeSynth(masterGain);
+    void loadTextures(ctx).then((textures) => {
+      if (this.ctx === ctx) this.synth = new StrokeSynth(masterGain, textures);
+    });
     this.ctx = ctx;
     this.masterGain = masterGain;
     ctx.addEventListener('statechange', this.onAudioStateChange);
@@ -149,11 +159,8 @@ export class SoundEngine {
         this.reattachGestureResumeIfNeeded();
       } else {
         this.enabled = false;
-        this.synth?.release();
+        this.mute();
         this.detachGestureResume();
-        if (this.ctx && this.masterGain) {
-          this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
-        }
       }
       return this.enabled;
     } catch {
@@ -163,9 +170,9 @@ export class SoundEngine {
     }
   }
 
-  update(dt: number, input: SoundFrameInput): void {
+  update(input: SoundFrameInput): void {
     if (this.enabled && this.ctx?.state === 'running' && !document.hidden) {
-      this.synth?.update(dt, input);
+      this.synth?.update(input);
     }
   }
 

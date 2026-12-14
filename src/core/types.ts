@@ -126,8 +126,11 @@ export interface ShellRegionSpec extends OvalRegion {
 
 export type VoiceNote = readonly [startHz: number, bendHz: number, endHz: number, seconds: number];
 
+export type LoopTone = readonly [rate: number, lowpassHz: number];
+
 export interface PokemonAudioProfile {
-  tone: number;
+  purr: LoopTone;
+  body: LoopTone;
   formantHz: number;
   voice: readonly [VoiceNote] | readonly [VoiceNote, VoiceNote];
 }

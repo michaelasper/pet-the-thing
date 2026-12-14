@@ -1,95 +1,100 @@
+import type { LoopTone } from '../core/types';
 import type { SurfaceZone } from './surfaceZone';
 
-type Band = readonly [frequencyHz: number, q: number, level: number];
+export interface Textures {
+  purr: AudioBuffer;
+  fur: AudioBuffer;
+}
 
-export const textures: Record<SurfaceZone, { warmth: Band; grain: Band }> = {
-  'short-fur':    { warmth: [540, 0.8, 0.32], grain: [2850, 0.85, 0.105] },
-  'fluffy-ruff':  { warmth: [330, 0.65, 0.35], grain: [1610, 0.68, 0.085] },
-  'electric-tail': { warmth: [610, 0.9, 0.29], grain: [3250, 1.15, 0.095] },
-  'bulb-leaf':    { warmth: [740, 1.05, 0.24], grain: [3700, 1.1, 0.16] },
-  'shell':        { warmth: [845, 1.5, 0.24], grain: [2260, 1.4, 0.13] },
-  'smooth-skin':  { warmth: [430, 0.88, 0.34], grain: [1280, 0.95, 0.062] },
-  'flame-tail':   { warmth: [290, 0.72, 0.39], grain: [1930, 0.73, 0.093] },
-  'bouncy-plush': { warmth: [365, 0.74, 0.33], grain: [1750, 0.62, 0.062] },
-};
+const spans = { purr: 11.770291666666667, fur: 2.32 };
 
-function textureBuffer(ctx: BaseAudioContext, layer: 'warmth' | 'grain'): AudioBuffer {
-  const length = 5 * ctx.sampleRate;
-  const overlap = Math.floor(ctx.sampleRate * 0.25);
-  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-  const samples = buffer.getChannelData(0);
-  let low = 0, mid = 0, high = 0;
-  let depth = 0.5, target = 0.5, nextGrain = 0;
-  for (let i = 0; i < length + overlap; i++) {
-    const white = Math.random() * 2 - 1;
-    let sample: number;
-    if (layer === 'warmth') {
-      // Paul Kellet's three-pole pink noise approximation.
-      low = 0.99765 * low + white * 0.099046;
-      mid = 0.963 * mid + white * 0.2965164;
-      high = 0.57 * high + white * 1.0526913;
-      sample = (low + mid + high + white * 0.1848) * 0.085;
-    } else {
-      if (i >= nextGrain) {
-        target = 0.16 + 0.84 * Math.random() ** 2;
-        nextGrain = i + ctx.sampleRate * (0.006 + Math.random() * 0.027);
-      }
-      depth += (target - depth) * (450 / ctx.sampleRate);
-      sample = white * depth * 0.63;
-    }
-    if (i < length) {
-      samples[i] = sample;
-    } else {
-      const j = i - length;
-      const angle = (j / overlap) * Math.PI / 2;
-      samples[j] = samples[j]! * Math.sin(angle) + sample * Math.cos(angle);
-    }
+async function recording(ctx: BaseAudioContext, name: keyof Textures): Promise<AudioBuffer> {
+  if (typeof fetch === 'function' && ctx.decodeAudioData) {
+    try {
+      const response = await fetch(`./assets/${name}-base.mp3`);
+      if (response.ok) return await ctx.decodeAudioData(await response.arrayBuffer());
+    } catch {}
+  }
+
+  const buffer = ctx.createBuffer(1, 2 * ctx.sampleRate, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  const amplitude = name === 'purr' ? 0.38 : 0.06;
+  for (let i = 0; i < data.length; i++) {
+    data[i] = (2 * Math.random() - 1) * amplitude;
   }
   return buffer;
 }
 
+export async function loadTextures(ctx: BaseAudioContext): Promise<Textures> {
+  const [purr, fur] = await Promise.all([recording(ctx, 'purr'), recording(ctx, 'fur')]);
+  return { purr, fur };
+}
+
+type Material = {
+  tone?: LoopTone;
+  highpassHz: number;
+  presenceDb: number;
+  level: number;
+};
+
+const shortFur = { highpassHz: 340, presenceDb: 0, level: 0.13 };
+
+export const materials: Record<SurfaceZone, Material> = {
+  'short-fur': shortFur,
+  'electric-tail': shortFur,
+  'smooth-skin': { highpassHz: 420, presenceDb: 0, level: 0.082 },
+  'bouncy-plush': { highpassHz: 320, presenceDb: 0, level: 0.1 },
+  'flame-tail': { highpassHz: 380, presenceDb: 0, level: 0.095 },
+  'fluffy-ruff': { highpassHz: 310, presenceDb: 0, level: 0.115, tone: [0.78, 2600] },
+  'bulb-leaf': { highpassHz: 620, presenceDb: 1.5, level: 0.115, tone: [1.16, 4400] },
+  shell: { highpassHz: 750, presenceDb: 3, level: 0.115, tone: [1.18, 3600] },
+};
+
 export class TextureLayer {
   private readonly source: AudioBufferSourceNode;
-  private readonly filter: BiquadFilterNode;
+  private readonly lowpass: BiquadFilterNode;
   private readonly gain: GainNode;
-  private readonly pan: StereoPannerNode;
+  private playing = false;
 
-  constructor(output: AudioNode, layer: 'warmth' | 'grain') {
+  constructor(output: AudioNode, textures: Textures, name: keyof Textures) {
     const ctx = output.context;
+    const buffer = textures[name];
+    const margin = Math.max(0, (buffer.duration - spans[name]) / 2);
     this.source = ctx.createBufferSource();
-    this.source.buffer = textureBuffer(ctx, layer);
+    this.source.buffer = buffer;
     this.source.loop = true;
-    this.filter = ctx.createBiquadFilter();
-    this.filter.type = 'bandpass';
+    this.source.loopStart = margin;
+    this.source.loopEnd = buffer.duration - margin;
+    this.lowpass = ctx.createBiquadFilter();
+    this.lowpass.type = 'lowpass';
+    this.lowpass.Q.value = name === 'fur' ? 0 : -3;
     this.gain = ctx.createGain();
     this.gain.gain.value = 0;
-    this.pan = ctx.createStereoPanner();
-    this.source.connect(this.filter);
-    this.filter.connect(this.gain);
-    this.gain.connect(this.pan);
-    this.pan.connect(output);
-    this.source.start();
+    this.source.connect(this.lowpass);
+    this.lowpass.connect(this.gain);
+    this.gain.connect(output);
+    this.source.start(0, margin);
   }
 
-  stroke(now: number, [hz, q, level]: Band, drive: number, brightness: number, pan: number): void {
-    this.filter.frequency.setTargetAtTime(hz * brightness, now, 0.032);
-    this.filter.Q.setTargetAtTime(q, now, 0.04);
-    this.source.playbackRate.setTargetAtTime(0.65 + brightness * 0.36, now, 0.045);
-    this.pan.pan.setTargetAtTime(pan, now, 0.04);
-    this.gain.gain.cancelScheduledValues(now);
-    this.gain.gain.setTargetAtTime(level * drive, now, 0.022);
+  play(now: number, rate: number, lowpassHz: number, level: number, attack: number): void {
+    this.source.playbackRate.setTargetAtTime(rate, now, 0.045);
+    this.lowpass.frequency.setTargetAtTime(lowpassHz, now, 0.032);
+    if (!this.playing) this.gain.gain.cancelScheduledValues(now);
+    this.gain.gain.setTargetAtTime(level, now, attack);
+    this.playing = true;
   }
 
-  release(now: number): void {
-    this.gain.gain.setTargetAtTime(0, now, 0.012);
-    this.gain.gain.setValueAtTime(0, now + 0.16);
+  release(now: number, tau: number): void {
+    if (!this.playing) return;
+    this.playing = false;
+    this.gain.gain.setTargetAtTime(0, now, tau);
+    this.gain.gain.setValueAtTime(0, now + 8 * tau);
   }
 
   dispose(): void {
     this.source.stop();
     this.source.disconnect();
-    this.filter.disconnect();
+    this.lowpass.disconnect();
     this.gain.disconnect();
-    this.pan.disconnect();
   }
 }
