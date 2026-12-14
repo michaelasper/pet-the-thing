@@ -1,5 +1,5 @@
 import { clamp } from '../core/math';
-import type { HandMode, PokemonAudioProfile, PokemonSpec } from '../core/types';
+import type { HandMode, PokemonId, PokemonSpec } from '../core/types';
 import type { ElectricCrackleEvent } from '../physics/electric';
 import type { SurfaceZone } from './surfaceZone';
 import { materials, TextureLayer, type Textures } from './texture';
@@ -15,7 +15,6 @@ export interface SoundFrameInput {
   comfort: number;
   cheekProximity: number;
   staticCharge: number;
-  trillTriggered: boolean;
   crackles: readonly ElectricCrackleEvent[];
 }
 
@@ -31,11 +30,11 @@ export class StrokeSynth {
   private readonly ctx: BaseAudioContext;
   private readonly mix: BiquadFilterNode;
   private readonly ceiling: WaveShaperNode;
-  private readonly purr: TextureLayer;
-  private readonly chest: BiquadFilterNode;
+  private readonly voice: TextureLayer;
   private readonly brush: TextureLayer;
-  private readonly highpass: BiquadFilterNode;
-  private readonly presence: BiquadFilterNode;
+  private species?: PokemonId;
+  private zone: SurfaceZone | null = null;
+  private readonly accents = new Set<GainNode>();
   private readonly noise: AudioBuffer;
   private readonly cleanups = new Set<() => void>();
   private scute: number | null = null;
@@ -52,21 +51,8 @@ export class StrokeSynth {
     this.ceiling.curve = Float32Array.from({ length: 513 }, (_, i) => Math.tanh(i / 256 - 1));
     this.mix.connect(this.ceiling);
     this.ceiling.connect(output);
-    this.chest = ctx.createBiquadFilter();
-    this.chest.type = 'lowpass';
-    this.chest.frequency.value = 520;
-    this.chest.Q.value = -3;
-    this.chest.connect(this.mix);
-    this.purr = new TextureLayer(this.chest, textures, 'purr');
-    this.highpass = ctx.createBiquadFilter();
-    this.highpass.type = 'highpass';
-    this.highpass.Q.value = -3;
-    this.presence = ctx.createBiquadFilter();
-    this.presence.type = 'peaking';
-    this.presence.frequency.value = 1800;
-    this.highpass.connect(this.presence);
-    this.presence.connect(this.mix);
-    this.brush = new TextureLayer(this.highpass, textures, 'fur');
+    this.voice = new TextureLayer(this.mix, textures, 'voice');
+    this.brush = new TextureLayer(this.mix, textures, 'brush');
     this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const data = this.noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = between(-0.42, 0.42);
@@ -74,26 +60,26 @@ export class StrokeSynth {
 
   private play(
     source: OscillatorNode | AudioBufferSourceNode, filter: BiquadFilterNode | null,
-    at: number, duration: number, attack: number | 'swell', level: number
+    at: number, duration: number, attack: number, level: number
   ): void {
     const env = this.ctx.createGain();
-    if (attack === 'swell') {
-      const window = Float32Array.from({ length: 65 }, (_, i) => level * Math.sin(Math.PI * i / 64) ** 2);
-      env.gain.setValueCurveAtTime(window, at, duration);
-    } else {
-      env.gain.setValueAtTime(0, at);
-      env.gain.linearRampToValueAtTime(level, at + attack);
-      env.gain.exponentialRampToValueAtTime(level * 0.012, at + duration * 0.94);
-      env.gain.linearRampToValueAtTime(0, at + duration);
-    }
+    env.gain.setValueAtTime(0, at);
+    env.gain.linearRampToValueAtTime(level, at + attack);
+    env.gain.exponentialRampToValueAtTime(level * 0.012, at + duration * 0.94);
+    env.gain.linearRampToValueAtTime(0, at + duration);
+    const gate = this.ctx.createGain();
+    this.accents.add(gate);
     source.connect(filter ?? env);
     filter?.connect(env);
-    env.connect(this.mix);
+    env.connect(gate);
+    gate.connect(this.mix);
     const disconnect = () => {
       source.onended = null;
       source.disconnect();
       filter?.disconnect();
       env.disconnect();
+      gate.disconnect();
+      this.accents.delete(gate);
       this.cleanups.delete(disconnect);
     };
     this.cleanups.add(disconnect);
@@ -106,7 +92,7 @@ export class StrokeSynth {
     source.stop(at + duration);
   }
 
-  private burst(at: number, hz: number, duration: number, level: number, attack: number | 'swell'): void {
+  private burst(at: number, hz: number, duration: number, level: number, attack: number): void {
     const source = this.ctx.createBufferSource();
     source.buffer = this.noise;
     const filter = this.ctx.createBiquadFilter();
@@ -122,36 +108,14 @@ export class StrokeSynth {
     this.play(mode, null, now, duration, 0.005, level);
   }
 
-  private voice(now: number, audio: PokemonAudioProfile): void {
-    const pitch = between(0.96, 1.04);
-    for (const [start, bend, end, duration] of audio.voice) {
-      const voice = this.ctx.createOscillator();
-      voice.type = 'triangle';
-      voice.frequency.setValueAtTime(start * pitch, now);
-      voice.frequency.exponentialRampToValueAtTime(bend * pitch, now + duration * 0.46);
-      voice.frequency.exponentialRampToValueAtTime(end * pitch, now + duration);
-      const throat = this.ctx.createBiquadFilter();
-      throat.type = 'lowpass';
-      throat.frequency.value = audio.formantHz;
-      throat.Q.value = -3;
-      this.play(voice, throat, now, duration, duration * 0.32, 0.016);
-      this.burst(now, audio.formantHz, duration, 0.021, 'swell');
-      now += duration + 0.018;
-    }
-  }
-
   private accent(now: number, input: SoundFrameInput, drive: number, seam: boolean): void {
     if (now < this.nextAccent) return;
     switch (input.zone) {
       case 'shell':
         if (!seam) return;
-        this.knock(now, 260, 0.095, drive * 0.023);
-        this.knock(now, 540, 0.062, drive * 0.012);
+        this.knock(now, 260, 0.095, drive * 0.014);
+        this.knock(now, 540, 0.062, drive * 0.008);
         this.nextAccent = now + 0.095;
-        break;
-      case 'bulb-leaf':
-        this.burst(now, between(1900, 3400), between(0.09, 0.19), drive * 0.024, 'swell');
-        this.nextAccent = now + between(0.18, 0.35);
         break;
       case 'short-fur':
       case 'electric-tail': {
@@ -171,16 +135,16 @@ export class StrokeSynth {
         this.nextAccent = now + (charged ? between(0.12, 0.24) : between(0.3, 0.55));
         break;
       }
-      case 'flame-tail':
-        this.burst(now, between(900, 2400), between(0.022, 0.04), drive * 0.045, 0.005);
-        this.burst(now, between(650, 950), 0.19, drive * 0.016, 'swell');
-        this.nextAccent = now + between(0.21, 0.4);
-        break;
     }
   }
 
   update(input: SoundFrameInput, now = this.ctx.currentTime): void {
     const { zone, spec, mode } = input;
+    if (this.species !== spec.id) {
+      this.voice.retire(now);
+      this.stopBrush(now);
+      this.species = spec.id;
+    }
     const active = mode === 'stroke-body' || mode === 'stroke-tail';
     if (!active && mode !== 'rest') {
       this.release(now);
@@ -191,45 +155,50 @@ export class StrokeSynth {
     const pressure = unit(input.pressure);
     const comfort = unit(input.comfort);
     const breath = 0.88 + 0.14 * unit(input.airflow);
-    const level = active ? 0.11 + 0.28 * pressure * (0.55 + 0.45 * comfort) : 0.085;
-    const [rate, lowpass] = spec.audio.purr;
-    this.purr.play(now, rate, lowpass, level * breath, 0.14);
+    const touch = pressure * (0.55 + 0.45 * comfort);
+    const level = active ? 0.105 + touch * (0.045 + 0.18 * unit(speed / 0.18)) : 0.085;
+    this.voice.play(now, spec.id, 1, level * breath, 0.14);
 
     if (!active || !zone || speed <= 0.012 || pressure <= 0.001) {
       this.stopBrush(now);
       return;
     }
 
+    if (zone !== this.zone) {
+      this.stopBrush(now);
+      this.zone = zone;
+    }
     const seam = this.scute !== null && input.scute !== null && this.scute !== input.scute;
     this.scute = input.scute;
     const drive = pressure * Math.sqrt(unit((speed - 0.012) / 0.43));
-    const material = materials[zone];
-    const [brushRate, cutoff] = material.tone ?? spec.audio.body;
-    this.highpass.frequency.setTargetAtTime(material.highpassHz, now, 0.032);
-    this.presence.gain.setTargetAtTime(material.presenceDb, now, 0.032);
-    this.brush.play(now, brushRate + 0.14 * speed, cutoff, material.level * drive, 0.025);
-    if (speed <= 0.02) return;
-    this.accent(now, input, drive, seam);
-    if (input.trillTriggered && comfort > 0.55) this.voice(now, spec.audio);
+    const { clip, rate, speedScale, level: rubLevel } = materials[zone];
+    this.brush.play(now, clip, rate + speedScale * speed, rubLevel * drive, 0.025);
+    if (speed > 0.02) this.accent(now, input, drive, seam);
   }
 
   private stopBrush(now: number): void {
+    if (!this.zone) return;
+    this.zone = null;
     this.scute = null;
+    this.nextAccent = 0;
     this.brush.release(now, 0.012);
+    // Mute queued sparks too, even if a new contact begins before they start.
+    for (const { gain } of this.accents) {
+      gain.setValueAtTime(1, now);
+      gain.linearRampToValueAtTime(0, now + 0.008);
+    }
+    this.accents.clear();
   }
 
   release(now = this.ctx.currentTime): void {
     this.stopBrush(now);
-    this.purr.release(now, 0.45);
+    this.voice.release(now, 0.45);
   }
 
   dispose(): void {
     for (const disconnect of this.cleanups) disconnect();
-    this.purr.dispose();
-    this.chest.disconnect();
+    this.voice.dispose();
     this.brush.dispose();
-    this.highpass.disconnect();
-    this.presence.disconnect();
     this.mix.disconnect();
     this.ceiling.disconnect();
   }

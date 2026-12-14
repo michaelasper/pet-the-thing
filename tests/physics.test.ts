@@ -286,19 +286,6 @@ describe('ComfortModel & Pikachu ElectricField', () => {
     expect(model.comfort).toBeGreaterThan(0.55);
   });
 
-  it('waits for motion before a comfort call and spaces the next one by 5 to 8 seconds', () => {
-    const model = new ComfortModel();
-    const step = (speed: number) => {
-      model.update(0.05, { activeStroke: true, speed, pressure: 0.9, reducedMotion: false });
-      return model.consumeTrill();
-    };
-    for (let i = 0; i < 61; i++) expect(step(0.35)).toBe(false);
-    for (let i = 0; i < 5; i++) expect(step(0)).toBe(false);
-    expect(step(0.35)).toBe(true);
-    for (let i = 1; i < 100; i++) expect(step(0.35)).toBe(false);
-    expect(Array.from({ length: 62 }, () => step(0.35)).filter(Boolean)).toHaveLength(1);
-  });
-
   it('builds 0 staticCharge, 0 arcs, and 0 crackles when Pikachu hand is stationary (speed = 0)', () => {
     const pikachu = getPokemonSpec('pikachu');
     const props = createProportionsState();

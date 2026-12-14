@@ -12,8 +12,6 @@ export class ComfortModel {
   breathPhase = 0;
   breathDepth = 1;
   airflow = 0.5;
-  trillCooldown = 3.2;
-  private trillPending = false;
   earTwitchTimer = 2.4;
   earTwitchSide: -1 | 1 = 1;
   earTwitchPulse = 0;
@@ -21,8 +19,6 @@ export class ComfortModel {
   reset(): void {
     this.comfort = 0;
     this.breathDepth = 1;
-    this.trillCooldown = 3.2;
-    this.trillPending = false;
     this.earTwitchTimer = 2.4;
     this.earTwitchPulse = 0;
   }
@@ -62,18 +58,5 @@ export class ComfortModel {
         this.earTwitchTimer = 2.6 + Math.abs(Math.sin(this.breathPhase * 7.3)) * 2.8;
       }
     }
-
-    // Happy micro-trills eligible above comfort > 0.55 during active stroke
-    this.trillCooldown = Math.max(0, this.trillCooldown - safeDt);
-    if (input.activeStroke && speed > 0.02 && this.comfort > 0.55 && this.trillCooldown <= 0) {
-      this.trillPending = true;
-      this.trillCooldown = 5 + Math.abs(Math.cos(this.breathPhase * 11.1)) * 3;
-    }
-  }
-
-  consumeTrill(): boolean {
-    if (!this.trillPending) return false;
-    this.trillPending = false;
-    return true;
   }
 }

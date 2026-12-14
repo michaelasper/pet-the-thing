@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { bank, bankSeconds } from '../src/audio/bank';
 import {
   loadPreferences,
   parseHandStyle,
@@ -65,18 +66,6 @@ describe('Pokemon registry & proportions', () => {
       expect(spec.bodyCenterUV.u).toBeGreaterThan(spec.bounds.uMin);
       expect(spec.bodyCenterUV.u).toBeLessThan(spec.bounds.uMax);
       expect(spec.squishiness).toBeGreaterThan(0.5);
-      const { purr, body, formantHz } = spec.audio;
-      expect(purr[0]).toBeGreaterThan(0);
-      expect(purr[1]).toBeGreaterThan(0);
-      expect(purr[1]).toBeLessThan(650);
-      expect(body[0]).toBeGreaterThan(0);
-      expect(body[1]).toBeGreaterThan(purr[1]);
-      expect(formantHz).toBeGreaterThanOrEqual(950);
-      expect(formantHz).toBeLessThanOrEqual(1500);
-      for (const note of spec.audio.voice) {
-        expect(note.every((value) => Number.isFinite(value) && value > 0)).toBe(true);
-        expect(note[3]).toBeLessThan(0.3);
-      }
 
       if (spec.secondary.topology === 'rear-tail') {
         expect(spec.secondary.tailAsset).toMatch(/^assets\/.+\.webp$/);
@@ -90,6 +79,17 @@ describe('Pokemon registry & proportions', () => {
     expect(POKEMON_REGISTRY.charmander.ears).toBeNull();
     expect(POKEMON_REGISTRY.squirtle.ears).toBeNull();
     expect(POKEMON_REGISTRY.squirtle.shellRegion?.localDentFactor).toBeCloseTo(0.12, 2);
+  });
+
+  it('gives each voice and rub its own interval with room for a decoded splice', () => {
+    const voices = new Set<string>(POKEMON_ORDER);
+    let previousEnd = 0;
+    for (const [id, [start, end]] of Object.entries(bank).sort((a, b) => a[1][0] - b[1][0])) {
+      expect(start - previousEnd).toBeGreaterThan(0.08);
+      expect(end - start).toBeCloseTo(voices.has(id) ? 11 : 3);
+      previousEnd = end;
+    }
+    expect(bankSeconds - previousEnd).toBeGreaterThan(0.08);
   });
 
   it('inverts applyProportions exactly across all size and width stops', () => {

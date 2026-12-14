@@ -3,9 +3,9 @@ import { invertProportions } from '../core/proportions';
 import type { OvalRegion, PokemonSpec, ProportionsState, Vec2 } from '../core/types';
 import type { BodyMesh } from '../physics/bodyMesh';
 
-export type SurfaceZone =
-  | 'short-fur' | 'fluffy-ruff' | 'electric-tail' | 'bulb-leaf'
-  | 'shell' | 'smooth-skin' | 'flame-tail' | 'bouncy-plush';
+export type RubZone =
+  | 'damp-skin' | 'bulb-leaf' | 'scales' | 'flame-tail' | 'slick-skin' | 'shell' | 'bouncy-plush';
+export type SurfaceZone = RubZone | 'short-fur' | 'fluffy-ruff' | 'electric-tail';
 
 type Mesh = Pick<BodyMesh, 'sampleMesh'>;
 
@@ -31,17 +31,17 @@ export function resolveSurfaceZone(
       case 'lightning-bolt': return 'electric-tail';
       case 'fluffy-brush': return 'fluffy-ruff';
       case 'flame-tail': return 'flame-tail';
-      case 'wave-curl': return 'smooth-skin';
+      case 'wave-curl': return 'slick-skin';
     }
   }
   if (secondary.topology === 'cranial-curl') return 'bouncy-plush';
   if (secondary.topology === 'dorsal-bulb') {
     const point = restPad(spec, pad, mesh, props);
-    return isoDist(point, secondary.bulbAnchorUV) <= secondary.bulbRadius ? 'bulb-leaf' : 'smooth-skin';
+    return isoDist(point, secondary.bulbAnchorUV) <= secondary.bulbRadius ? 'bulb-leaf' : 'damp-skin';
   }
-  if (shellRegion && inOval(restPad(spec, pad, mesh, props), shellRegion)) return 'shell';
+  if (shellRegion) return inOval(restPad(spec, pad, mesh, props), shellRegion) ? 'shell' : 'slick-skin';
   if (ruffRegion && inOval(restPad(spec, pad, mesh, props), ruffRegion)) return 'fluffy-ruff';
-  return spec.material === 'short-fur' || spec.material === 'fluffy-fur' ? 'short-fur' : 'smooth-skin';
+  return spec.material === 'smooth-warm' ? 'scales' : 'short-fur';
 }
 
 export function shellScute(spec: PokemonSpec, pad: Vec2, mesh: Mesh, props: ProportionsState): number {

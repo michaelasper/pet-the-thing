@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { bank, bankSeconds } from '../src/audio/bank';
 import { SoundEngine } from '../src/audio/soundEngine';
 import type { SoundFrameInput } from '../src/audio/strokeSynth';
 import { computeStageView } from '../src/core/math';
@@ -23,6 +24,7 @@ const originalWindow = globalThis.window;
 const originalDocument = globalThis.document;
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   if (originalWindow === undefined) {
     // @ts-expect-error restoring undefined global in node test env
     delete globalThis.window;
@@ -340,10 +342,6 @@ describe('SoundEngine', () => {
       }
       this.targets.push(v);
     }
-    setValueCurveAtTime(values: Float32Array, startTime: number, duration: number) {
-      if (values.length < 2 || !Number.isFinite(duration) || duration <= 0) throw new RangeError();
-      for (const value of values) this.setValueAtTime(value, startTime);
-    }
     cancelScheduledValues() {}
   }
 
@@ -359,14 +357,18 @@ describe('SoundEngine', () => {
       await this.resumeBehavior();
     }
     async close() { this.state = 'closed'; }
+    async decodeAudioData(bytes: ArrayBuffer) {
+      const seconds = new Float64Array(bytes)[0]!;
+      return this.createBuffer(1, seconds * this.sampleRate);
+    }
     createBuffer(_channels: number, length: number) {
       const data = new Float32Array(length);
-      return { duration: length / this.sampleRate, getChannelData: () => data };
+      return { sampleRate: this.sampleRate, duration: length / this.sampleRate, getChannelData: () => data };
     }
     gains: Array<{ gain: Param }> = [];
-    filters: Array<{ type: string; frequency: Param }> = [];
     sources: Array<{
       kind: 'osc' | 'buf'; loop: boolean; frequency: Param; startTime: number; stopTime: number;
+      loopStart: number; loopEnd: number; playbackRate: Param; offset: number;
       onended: (() => void) | null; disconnected: boolean;
     }> = [];
     nodes: { disconnected: boolean }[] = [];
@@ -386,16 +388,14 @@ describe('SoundEngine', () => {
       return node;
     }
     createBiquadFilter() {
-      const node = Object.assign(this.node(), { type: 'lowpass', frequency: new Param(), Q: new Param(), gain: new Param() });
-      this.filters.push(node);
-      return node;
+      return Object.assign(this.node(), { type: 'lowpass', frequency: new Param(), Q: new Param() });
     }
     createWaveShaper() { return this.node(); }
     source(kind: 'buf' | 'osc') {
       const src = Object.assign(this.node(), {
-        kind, loop: false, frequency: new Param(), playbackRate: new Param(),
+        kind, loop: false, loopStart: 0, loopEnd: 0, offset: 0, frequency: new Param(), playbackRate: new Param(),
         onended: null as (() => void) | null, startTime: 0, stopTime: Infinity,
-        start(at: number) { this.startTime = at; },
+        start(at: number, offset = 0) { this.startTime = at; this.offset = offset; },
         stop(at: number) { this.stopTime = at; },
       });
       this.sources.push(src);
@@ -408,11 +408,16 @@ describe('SoundEngine', () => {
   const tail: SoundFrameInput = {
     spec: getPokemonSpec('pikachu'), zone: 'electric-tail', scute: null,
     mode: 'stroke-tail', pressure: 0.9, speed: 0.35, airflow: 0.5,
-    comfort: 0.9, staticCharge: 0.95, cheekProximity: 0, trillTriggered: false,
+    comfort: 0.9, staticCharge: 0.95, cheekProximity: 0,
     crackles: [{ intensity: 0.9, nearTail: true, pitchJitter: 0.4 }],
   };
 
-  async function setup() {
+  async function setup(fail?: 'comfort' | 'fur-base') {
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (fail && url.endsWith(`${fail}.mp3`)) throw new Error('Unavailable');
+      const seconds = url.endsWith('comfort.mp3') ? bankSeconds : 2.56;
+      return new Response(new Float64Array([seconds]));
+    });
     const doc = Object.assign(new EventTarget(), { hidden: false });
     const winListeners = new Map<string, Array<() => void>>();
     const contexts: MockAudioContext[] = [];
@@ -439,22 +444,23 @@ describe('SoundEngine', () => {
     expect(contexts).toHaveLength(1);
     const ctx = contexts[0]!;
     expect(ctx.resumeCalls).toBe(1);
+    await new Promise(resolve => setTimeout(resolve, 0));
     const masterGain = ctx.gains[0]!;
-    const layers = ctx.gains.slice(1);
-    const bands = ctx.filters.filter((f) => f.type === 'lowpass' && f.frequency.targets.length === 0);
+    const layers = () => ctx.gains.slice(1);
+    const loops = () => ctx.sources.filter(s => s.loop);
     const stroke = (input: Partial<SoundFrameInput>) => {
       const count = ctx.sources.length;
       sound.update({ ...tail, ...input });
-      return ctx.sources.slice(count);
+      return ctx.sources.slice(count).filter(s => !s.loop);
     };
-    return { ctx, doc, sound, winListeners, masterGain, layers, bands, stroke };
+    return { ctx, doc, sound, winListeners, masterGain, layers, loops, stroke };
   }
 
-  it('purrs with each breath at rest and builds with pressure and comfort, even on a still hand', async () => {
+  it('breathes at rest and builds with pressure and comfort, even on a still hand', async () => {
     const { sound, stroke, layers, ctx } = await setup();
-    expect(ctx.sources.every((src) => src.kind === 'buf' && src.loop)).toBe(true);
-    const level = () => layers.reduce((sum, { gain }) => sum + gain.value, 0);
-    const rest = { mode: 'rest', zone: null, trillTriggered: true } as const;
+    expect(ctx.sources).toHaveLength(0);
+    const level = () => layers().reduce((sum, { gain }) => sum + gain.value, 0);
+    const rest = { mode: 'rest', zone: null } as const;
     expect(stroke({ ...rest, airflow: 0 })).toHaveLength(0);
     const exhale = level();
     expect(exhale).toBeGreaterThan(0);
@@ -475,19 +481,19 @@ describe('SoundEngine', () => {
 
   it('stops the brush when still and silences both loops on release despite queued events', async () => {
     const { sound, stroke, layers } = await setup();
-    const sounding = () => layers.filter(({ gain }) => gain.value > 0);
+    const sounding = () => layers().filter(({ gain }) => gain.value > 0);
     for (const speed of [0, 0.012, Infinity]) {
       stroke({ crackles: [] });
       expect(sounding()).toHaveLength(2);
-      expect(stroke({ speed, trillTriggered: true })).toHaveLength(0);
+      expect(stroke({ speed })).toHaveLength(0);
       expect(sounding()).toHaveLength(1);
     }
     for (const mode of ['withdraw', 'away', 'tail-open'] as const) {
       stroke({ crackles: [] });
-      expect(stroke({ mode, trillTriggered: true })).toHaveLength(0);
+      expect(stroke({ mode })).toHaveLength(0);
       expect(sounding()).toHaveLength(0);
     }
-    expect(stroke({ speed: 0.02, trillTriggered: true })).toHaveLength(0);
+    expect(stroke({ speed: 0.02 })).toHaveLength(0);
     expect(stroke({ pressure: NaN, airflow: NaN, comfort: Infinity })).toHaveLength(0);
     stroke({ staticCharge: NaN, crackles: [{ intensity: Infinity, pitchJitter: NaN, nearTail: false }] });
     await sound.toggle();
@@ -496,14 +502,13 @@ describe('SoundEngine', () => {
   });
 
   it('excites a rounded shell pat only on a scute crossing, never at touchdown', async () => {
-    const { ctx, sound, stroke, bands } = await setup();
+    const { ctx, sound, stroke } = await setup();
     const spec = getPokemonSpec('squirtle');
-    const skin = { spec, zone: 'smooth-skin' } as const;
+    const skin = { spec, zone: 'slick-skin' } as const;
     expect(stroke(skin)).toHaveLength(0);
-    const skinHz = bands.map((band) => band.frequency.value);
     const shell = { spec, zone: 'shell', scute: 0 } as const;
     expect(stroke(shell)).toHaveLength(0);
-    expect(bands.map((band) => band.frequency.value)).not.toEqual(skinHz);
+    ctx.currentTime += 0.1;
     expect(stroke(shell)).toHaveLength(0);
     const knock = stroke({ ...shell, scute: 1 });
     expect(knock.map((src) => src.kind)).toEqual(['osc', 'osc']);
@@ -516,41 +521,47 @@ describe('SoundEngine', () => {
     sound.dispose();
   });
 
-  it('brightens the bulb with a gradual rustle, then settles back on skin', async () => {
-    const { sound, stroke, bands } = await setup();
-    const spec = getPokemonSpec('bulbasaur');
-    const skin = { spec, zone: 'smooth-skin' } as const;
-    expect(stroke(skin)).toHaveLength(0);
-    const skinHz = Math.max(...bands.map((band) => band.frequency.value));
-    const leaf = { spec, zone: 'bulb-leaf' } as const;
-    const burst = stroke(leaf);
-    expect(Math.max(...bands.map((band) => band.frequency.value))).toBeGreaterThan(skinHz * 2);
-    expect(burst).toHaveLength(1);
-    expect(burst[0]!.kind).toBe('buf');
-    expect(burst[0]!.stopTime - burst[0]!.startTime).toBeGreaterThanOrEqual(0.09);
-    expect(stroke(leaf)).toHaveLength(0);
-    expect(stroke(skin)).toHaveLength(0);
-    expect(Math.max(...bands.map((band) => band.frequency.value))).toBe(skinHz);
-    sound.dispose();
-  });
-
-  it('softens the ruff and plush and adds ember pops and flutter to the flame', async () => {
-    const { ctx, stroke, bands, sound } = await setup();
-    const eevee = getPokemonSpec('eevee');
-    const cutoff = () => Math.max(...bands.map((band) => band.frequency.value));
-    expect(stroke({ spec: eevee, zone: 'short-fur' })).toHaveLength(0);
-    const back = cutoff();
-    stroke({ spec: eevee, zone: 'fluffy-ruff' });
-    expect(cutoff()).toBeLessThan(back);
-    stroke({ spec: getPokemonSpec('jigglypuff'), zone: 'bouncy-plush' });
-    expect(cutoff()).toBeLessThan(back);
-    const charmander = getPokemonSpec('charmander');
-    expect(stroke({ spec: charmander, zone: 'smooth-skin' })).toHaveLength(0);
-    const flame = stroke({ spec: charmander, zone: 'flame-tail' });
-    expect(flame.some((s) => s.stopTime - s.startTime < 0.041)).toBe(true);
-    expect(flame.some((s) => s.stopTime - s.startTime > 0.1)).toBe(true);
+  it('continues the same breath across body, pause, tail and recontact, retiring only changed clips', async () => {
+    const { ctx, stroke, loops, sound } = await setup();
+    const spec = getPokemonSpec('charmander');
+    const body = { spec, zone: 'scales', mode: 'stroke-body' } as const;
+    stroke(body);
+    const [voice, scales] = loops();
+    expect(voice?.offset).toBeCloseTo(bank.charmander[0]);
+    expect(scales?.loopStart).toBeCloseTo(bank.scales[0]);
+    expect(scales!.offset).toBeGreaterThan(scales!.loopStart);
+    expect(scales!.offset).toBeLessThan(scales!.loopEnd);
+    const slow = scales!.playbackRate.value;
+    for (let i = 0; i < 20; i++) stroke({ ...body, speed: 0.9 });
+    expect(scales!.playbackRate.value).toBeGreaterThan(slow);
+    stroke({ ...body, speed: 0 });
+    stroke({ spec, zone: 'flame-tail' });
+    expect(loops()).toHaveLength(3);
+    expect(loops()[2]!.loopStart).toBeCloseTo(bank['flame-tail'][0]);
+    expect(scales!.stopTime).toBeLessThan(ctx.currentTime + 0.2);
+    stroke({ ...body, mode: 'withdraw' });
+    ctx.currentTime += 0.25;
+    stroke({ ...body, mode: 'rest' });
+    expect(voice!.stopTime).toBe(Infinity);
+    stroke({ spec: getPokemonSpec('squirtle'), zone: 'shell' });
+    expect(voice!.stopTime).toBeLessThan(ctx.currentTime + 0.2);
+    expect(loops().slice(-2).map(src => src.loopStart)).toEqual([bank.squirtle[0], bank.shell[0]]);
     sound.dispose();
     expect(ctx.nodes.every((node) => node.disconnected)).toBe(true);
+  });
+
+  it('uses only the fur recording on fur, and keeps available layers if either decode is missing', async () => {
+    for (const missing of ['fur-base', 'comfort'] as const) {
+      const { stroke, loops, sound } = await setup(missing);
+      stroke({ zone: 'short-fur', crackles: [] });
+      expect(loops()).toHaveLength(1);
+      const first = loops()[0]!;
+      const span = first.loopEnd - first.loopStart;
+      expect(span).toBeCloseTo(missing === 'fur-base' ? 11 : 2.32);
+      stroke({ spec: getPokemonSpec('bulbasaur'), zone: 'bulb-leaf' });
+      expect(loops()).toHaveLength(missing === 'fur-base' ? 3 : 1);
+      sound.dispose();
+    }
   });
 
   it('discharges on tail and cheeks in short clusters without a pitched ping', async () => {
@@ -569,22 +580,18 @@ describe('SoundEngine', () => {
     sound.dispose();
   });
 
-  it('gates voices by comfort and disconnects every one-shot source, filter and gain', async () => {
+  it('clears the accent cooldown on species change and disconnects one-shots on end', async () => {
     const { sound, ctx, stroke } = await setup();
-    const nodeCount = ctx.nodes.length;
-    expect(stroke({ comfort: 0.5, trillTriggered: true, crackles: [] })).toHaveLength(0);
-    const shots = stroke({ trillTriggered: true });
-    const notes = shots.filter((src) => src.kind === 'osc');
-    expect(notes).toHaveLength(2);
-    expect(notes[1]!.startTime).toBeGreaterThan(notes[0]!.stopTime);
-    for (const shot of shots) {
-      expect(shot.stopTime - shot.startTime).toBeLessThan(0.3);
-      shot.onended?.();
-    }
-    expect(ctx.nodes.slice(nodeCount).every((node) => node.disconnected)).toBe(true);
+    const spec = getPokemonSpec('squirtle');
+    stroke({ spec, zone: 'shell', scute: 0 });
+    expect(stroke({ spec, zone: 'shell', scute: 1 })).toHaveLength(2);
+    const sparks = stroke({});
+    expect(sparks.length).toBeGreaterThanOrEqual(2);
+    for (const spark of sparks) spark.onended?.();
+    expect(sparks.every(src => src.disconnected)).toBe(true);
     sound.dispose();
     expect(ctx.state).toBe('closed');
-    expect(ctx.sources.every((src) => src.disconnected)).toBe(true);
+    expect(ctx.nodes.every(node => node.disconnected)).toBe(true);
   });
 
   it('retries iOS interrupted resume across gestures, mutes hidden tabs and restores on return', async () => {
