@@ -126,12 +126,6 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.78,
     particleKind: 'sparks',
     fringeColor: '#e4b342',
-    audio: {
-      purr: [1.22, 560],
-      body: [1.04, 4600],
-      formantHz: 1250,
-      voice: [[490, 620, 580, 0.105], [560, 735, 655, 0.155]],
-    },
   },
   eevee: {
     id: 'eevee',
@@ -177,12 +171,6 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 1.0,
     particleKind: 'fluff',
     fringeColor: '#ba783b',
-    audio: {
-      purr: [1.03, 480],
-      body: [0.96, 3900],
-      formantHz: 1050,
-      voice: [[245, 340, 265, 0.22]],
-    },
   },
   bulbasaur: {
     id: 'bulbasaur',
@@ -220,12 +208,6 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.45,
     particleKind: 'pollen',
     fringeColor: '#6b9a43',
-    audio: {
-      purr: [0.72, 310],
-      body: [0.84, 1600],
-      formantHz: 950,
-      voice: [[152, 187, 158, 0.26]],
-    },
   },
   charmander: {
     id: 'charmander',
@@ -261,12 +243,6 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.18,
     particleKind: 'embers',
     fringeColor: '#eb7d37',
-    audio: {
-      purr: [0.85, 390],
-      body: [0.90, 1900],
-      formantHz: 1100,
-      voice: [[380, 460, 340, 0.23]],
-    },
   },
   squirtle: {
     id: 'squirtle',
@@ -304,12 +280,6 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.12,
     particleKind: 'bubbles',
     fringeColor: '#9c5a30',
-    audio: {
-      purr: [0.92, 350],
-      body: [0.88, 1750],
-      formantHz: 1150,
-      voice: [[360, 550, 565, 0.15]],
-    },
   },
   jigglypuff: {
     id: 'jigglypuff',
@@ -347,12 +317,6 @@ export const POKEMON_REGISTRY: Readonly<Record<PokemonId, PokemonSpec>> = {
     furNapStrength: 0.65,
     particleKind: 'notes',
     fringeColor: '#efb6c7',
-    audio: {
-      purr: [1.14, 430],
-      body: [0.80, 2200],
-      formantHz: 1000,
-      voice: [[320, 338, 330, 0.18], [483, 502, 489, 0.24]],
-    },
   },
 };
 

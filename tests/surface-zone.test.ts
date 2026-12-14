@@ -7,19 +7,19 @@ import { getPokemonSpec, POKEMON_ORDER } from '../src/pokemon/registry';
 
 const contacts: Record<PokemonId, [number, number, SurfaceZone, boolean?][]> = {
   squirtle: [
-    [0.525, 0.50, 'shell'], [0.52, 0.69, 'shell'], [0.27, 0.45, 'smooth-skin'],
-    [0.64, 0.32, 'smooth-skin'], [0.53, 0.5, 'smooth-skin', true],
+    [0.525, 0.50, 'shell'], [0.52, 0.69, 'shell'], [0.27, 0.45, 'slick-skin'],
+    [0.64, 0.32, 'slick-skin'], [0.53, 0.5, 'slick-skin', true],
   ],
   bulbasaur: [
-    [0.565, 0.495, 'bulb-leaf'], [0.58, 0.32, 'bulb-leaf'], [0.34, 0.46, 'smooth-skin'],
-    [0.45, 0.64, 'smooth-skin'],
+    [0.565, 0.495, 'bulb-leaf'], [0.58, 0.32, 'bulb-leaf'], [0.34, 0.46, 'damp-skin'],
+    [0.45, 0.64, 'damp-skin'],
   ],
   eevee: [
     [0.40, 0.50, 'fluffy-ruff'], [0.40, 0.37, 'fluffy-ruff'], [0.54, 0.50, 'short-fur'],
     [0.30, 0.46, 'short-fur'], [0.6, 0.50, 'fluffy-ruff', true],
   ],
   pikachu: [[0.47, 0.50, 'short-fur'], [0.16, 0.30, 'short-fur'], [0.69, 0.50, 'electric-tail', true]],
-  charmander: [[0.49, 0.50, 'smooth-skin'], [0.70, 0.50, 'flame-tail', true]],
+  charmander: [[0.49, 0.50, 'scales'], [0.70, 0.50, 'flame-tail', true]],
   jigglypuff: [[0.55, 0.55, 'bouncy-plush'], [0.405, 0.495, 'bouncy-plush']],
 };
 

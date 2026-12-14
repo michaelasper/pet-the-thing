@@ -841,7 +841,6 @@ function main(): void {
         comfort: comfort.comfort,
         cheekProximity: electric.cheekProximity,
         staticCharge: electric.staticCharge,
-        trillTriggered: comfort.consumeTrill(),
         crackles: electric.drainCrackles(),
       });
 

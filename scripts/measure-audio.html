@@ -3,50 +3,50 @@
 <base href="../">
 <link rel="icon" href="data:,">
 <title>Contact acoustics</title>
-<pre>Rendering 48 kHz Web Audio samples…</pre>
+<pre>Rendering three complete voice loops per companion…</pre>
 <script type="module">
 import { StrokeSynth } from '../src/audio/strokeSynth.ts';
 import { loadTextures } from '../src/audio/texture.ts';
-import { getPokemonSpec } from '../src/pokemon/registry.ts';
+import { getPokemonSpec, POKEMON_ORDER } from '../src/pokemon/registry.ts';
 
 const rate = 48000;
-const contactSeconds = 2;
-const scenarios = {
-  rest: ['pikachu', null, 'rest'],
-  withdrawn: ['pikachu', 'electric-tail', 'withdraw'],
-  away: ['pikachu', 'electric-tail', 'away'],
-  mixed: ['pikachu', 'electric-tail', 'stroke-tail'],
-  stationary: ['pikachu', 'electric-tail', 'stroke-tail'],
-  fur: ['pikachu', 'short-fur'],
-  tail: ['pikachu', 'electric-tail', 'stroke-tail'],
-  head: ['squirtle', 'smooth-skin'],
-  shell: ['squirtle', 'shell'],
-  singlePlate: ['squirtle', 'shell'],
-  skin: ['bulbasaur', 'smooth-skin'],
-  bulb: ['bulbasaur', 'bulb-leaf'],
+const strokes = {
+  fur: ['pikachu', 'short-fur'], tail: ['pikachu', 'electric-tail', 'stroke-tail'],
+  back: ['eevee', 'short-fur'], ruff: ['eevee', 'fluffy-ruff', 'stroke-tail'],
+  damp: ['bulbasaur', 'damp-skin'], bulb: ['bulbasaur', 'bulb-leaf'],
+  scales: ['charmander', 'scales'], ember: ['charmander', 'flame-tail', 'stroke-tail'],
+  glide: ['squirtle', 'slick-skin'], wave: ['squirtle', 'slick-skin', 'stroke-tail'],
+  plate: ['squirtle', 'shell'], crossings: ['squirtle', 'shell'], plush: ['jigglypuff', 'bouncy-plush'],
 };
+const active = { pikachu: 'tail', eevee: 'ruff', bulbasaur: 'bulb', charmander: 'ember', squirtle: 'crossings', jigglypuff: 'plush' };
 
-function render(name, textures, seed) {
-  const [id, zone, mode = 'stroke-body'] = scenarios[name];
+function withoutVoices(textures) {
+  const brush = { ...textures };
+  for (const id of POKEMON_ORDER) delete brush[id];
+  return brush;
+}
+
+function render(textures, scenario, seconds, { speed = 0.35, seed = 1, mode, switchAt = Infinity } = {}) {
+  const [id, zone, stroke = 'stroke-body'] = strokes[scenario];
   const spec = getPokemonSpec(id);
-  const ctx = new OfflineAudioContext(1, rate * (contactSeconds + 4), rate);
+  const ctx = new OfflineAudioContext(1, rate * (seconds + 4), rate);
   const random = Math.random;
   Math.random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
   try {
     const synth = new StrokeSynth(ctx.destination, textures);
-    for (let i = 0; i < contactSeconds * 60; i++) {
-      const plate = name === 'shell' ? Math.floor(i / 12) % 3 : 0;
+    for (let i = 0; i < seconds * 60; i++) {
+      const t = i / 60;
+      const switched = t >= switchAt;
       synth.update({
-        spec, zone, mode, speed: name === 'stationary' ? 0 : 0.35, pressure: 0.9,
-        airflow: 0.5 + 0.5 * Math.sin(i / 60 * 1.55), comfort: 0.9,
-        staticCharge: 0.95, cheekProximity: 0,
-        scute: zone === 'shell' ? plate : null,
-        trillTriggered: (mode === 'withdraw' || mode === 'away' || name === 'stationary') && i === 30,
+        spec: switched ? getPokemonSpec('eevee') : spec, zone: switched ? null : zone,
+        mode: switched ? 'rest' : mode ?? stroke, speed, pressure: 0.9,
+        airflow: 0.5 + 0.5 * Math.sin(t * 1.55), comfort: 0.9, staticCharge: 0.95, cheekProximity: 0,
+        scute: zone === 'shell' ? (scenario === 'crossings' ? Math.floor(i / 12) % 3 : 0) : null,
         crackles: zone === 'electric-tail' && i % 8 === 0
           ? [{ intensity: 0.9, nearTail: true, pitchJitter: 0.4 }] : [],
-      }, i / 60);
+      }, t);
     }
-    synth.release(contactSeconds);
+    synth.release(seconds);
   } finally {
     Math.random = random;
   }
@@ -64,84 +64,121 @@ function power(samples, hz) {
   return a * a + b * b - coeff * a * b;
 }
 
+function check(ok, reason) {
+  if (!ok) throw Error(reason);
+}
+
 function measure(buffer) {
   const data = buffer.getChannelData(0);
-  const settled = data.subarray((contactSeconds + 3.65) * rate);
-  if (settled.some(x => x !== 0)) throw Error('Nonzero release tail');
-  const samples = data.subarray(0, contactSeconds * rate);
+  const samples = data.subarray(0, data.length - 4 * rate);
+  check(data.subarray(samples.length + 3.65 * rate).every(x => x === 0), 'Nonzero release tail');
   let peak = 0, sum = 0;
   for (const x of data) peak = Math.max(peak, Math.abs(x));
-  if (!Number.isFinite(peak) || peak >= 1) throw Error('Invalid or clipped sample');
+  check(peak < 0.12, 'Invalid sample or spike');
   if (!peak) return { rms: 0, peak };
-  for (const x of samples) sum += x * x;
-  const rms = Math.sqrt(sum / samples.length);
-  const toneDb = hz => 10 * Math.log10(2 * power(samples, hz) / (sum * samples.length));
-  let total = 0, moment = 0, warm = 0, mid = 0, mud = 0, air = 0, modal = 0;
+  const bins = new Float64Array(121);
   const block = new Float32Array(rate / 50);
+  const levels = [], edges = [];
   for (let i = 0; i < samples.length; i += block.length) {
+    let energy = 0, edge = 0;
     for (let j = 0; j < block.length; j++) {
-      block[j] = samples[i + j] * (0.5 - 0.5 * Math.cos(2 * Math.PI * j / block.length));
+      const x = samples[i + j];
+      energy += x * x;
+      if (i + j > 0) edge += (x - samples[i + j - 1]) ** 2;
+      if (j % 48 === 47) { edges.push(edge); edge = 0; }
+      block[j] = x * (0.5 - 0.5 * Math.cos(2 * Math.PI * j / block.length));
     }
-    for (let hz = 50; hz < rate / 2; hz += 50) {
-      const p = power(block, hz);
-      total += p;
-      moment += hz * p;
-      if (hz < 600) warm += p;
-      if (hz >= 250 && hz < 1000) mid += p;
-      if (hz >= 300 && hz < 800) mud += p;
-      if (hz >= 1000 && hz < 6000) air += p;
-      if (hz === 250 || hz === 550) modal += p;
+    levels.push(energy);
+    sum += energy;
+    if (samples.length <= rate * 6 || i % (rate / 10) === 0) {
+      for (let b = 1; b < bins.length; b++) bins[b] += power(block, 50 * b);
     }
   }
-  const edges = [];
-  for (let i = 0; i < samples.length; i += 48) {
-    let energy = 0;
-    for (let j = i + 1; j < i + 48; j++) energy += (samples[j] - samples[j - 1]) ** 2;
-    edges.push(energy);
-  }
+  levels.sort((a, b) => a - b);
   edges.sort((a, b) => a - b);
+  const rms = Math.sqrt(sum / samples.length);
+  const total = bins.reduce((a, b) => a + b);
+  const band = (from, to) => 100 * bins.slice(from / 50, to / 50).reduce((a, b) => a + b) / total;
+  const toneDb = hz => 10 * Math.log10(2 * power(samples, hz) / (sum * samples.length));
   return {
-    rms, peak, centroidHz: moment / total, warmPct: 100 * warm / total, midPct: 100 * mid / total,
-    mudPct: 100 * mud / total, airPct: 100 * air / total, modalPct: 100 * modal / total,
-    crestDb: 20 * Math.log10(peak / rms),
-    edgeDb: 10 * Math.log10(edges.at(-1) / edges[edges.length / 2]),
+    rms, peak, centroidHz: bins.reduce((a, p, b) => a + 50 * b * p, 0) / total,
+    warmPct: band(0, 800), midPct: band(300, 1000), airPct: band(1000, 6000),
+    modalPct: band(250, 300) + band(550, 600), strongestBinPct: 100 * Math.max(...bins) / total,
+    crestDb: 20 * Math.log10(peak / rms), edgeDb: 10 * Math.log10(edges.at(-1) / edges[edges.length / 2]),
+    swellDb: 10 * Math.log10(levels[levels.length * 0.9] / levels[levels.length * 0.1]),
     tone120Db: toneDb(120), tone240Db: toneDb(240),
   };
 }
 
-const runs = [];
-try {
-  const ctx = new OfflineAudioContext(1, 1, rate);
-  const textures = await loadTextures(ctx);
-  if (textures.purr.duration < 11.77 || textures.fur.duration < 2.32) throw Error('Missing MP3 recording');
-  const brush = { ...textures, purr: ctx.createBuffer(1, rate, rate) };
-  for (let seed = 1; seed <= 5; seed++) {
-    const trial = {};
-    for (const name of Object.keys(scenarios)) {
-      const fullMix = ['rest', 'withdrawn', 'away', 'mixed'].includes(name);
-      trial[name] = measure(await render(name, fullMix ? textures : brush, seed));
-    }
-    runs.push(trial);
+async function decode(sampleRate) {
+  const textures = await loadTextures(new OfflineAudioContext(1, 1, sampleRate));
+  check(Object.keys(textures).length === 14, 'Missing MP3 or cue');
+  for (const [id, { buffer, start, end }] of Object.entries(textures)) {
+    const x = buffer.getChannelData(0);
+    const first = Math.round(start * sampleRate), last = Math.round(end * sampleRate);
+    const expected = id === 'fur' ? 2.32 : POKEMON_ORDER.includes(id) ? 11 : 3;
+    check(buffer.numberOfChannels === 1 && Math.abs(end - start - expected) < 1 / sampleRate, `Span: ${id}`);
+    check(first > 0 && last < x.length && x[first - 1] === x[last - 1], `Splice: ${id}`);
   }
-  for (const { rest, withdrawn, away, mixed, stationary, fur, tail, head, shell, singlePlate, skin, bulb } of runs) {
-    if (withdrawn.peak || away.peak || stationary.peak) throw Error('Unexpected sound without contact or brush motion');
-    if (!(rest.rms >= 0.004 && rest.rms <= 0.015 && rest.warmPct > 99 && mixed.rms > rest.rms)) {
-      throw Error('Expected a quiet, warm purr that swells on contact');
+  return textures;
+}
+
+const results = { decodes: {}, voices: {}, motion: {}, mixed: {}, accents: [] };
+try {
+  for (const hz of [44100, rate]) {
+    const textures = await decode(hz);
+    results.decodes[hz] = { bank: textures.pikachu.buffer.duration, fur: textures.fur.buffer.duration };
+    if (hz !== rate) continue;
+    const brush = withoutVoices(textures);
+    for (const id of POKEMON_ORDER) {
+      const rest = measure(await render(textures, active[id], 34, { mode: 'rest' }));
+      const moving = measure(await render(textures, active[id], 34));
+      results.voices[id] = { rest, moving };
+      check(rest.rms > 0.003 && rest.rms < 0.005 && moving.rms > 0.01 && moving.rms < 0.018, `Balance: ${id}`);
+      check(rest.warmPct > 65 && rest.midPct > 10 && rest.swellDb > 6, `Breath or presence: ${id}`);
+      check(rest.strongestBinPct < 45 && moving.crestDb < 19, `Tone or peak: ${id}`);
     }
-    if (!(fur.midPct < 25 && fur.mudPct < 15 && fur.airPct > 65)) throw Error('Muddy fur');
-    if (!(tail.rms > fur.rms && tail.tone120Db < -25 && tail.tone240Db < -25)) {
-      throw Error('Expected static without a persistent mains tone');
+    for (const name of Object.keys(strokes)) {
+      const motion = measure(await render(brush, name, 4));
+      const mix = measure(await render(textures, name, 4));
+      results.motion[name] = motion;
+      results.mixed[name] = mix;
+      check(motion.rms > 0.0015 && motion.rms < 0.005 && mix.rms > motion.rms, `Brush balance: ${name}`);
+      check(motion.crestDb < 18 && motion.strongestBinPct < 40, `Sharp or tonal brush: ${name}`);
     }
-    if (!(tail.edgeDb < fur.edgeDb + 4 && bulb.edgeDb < fur.edgeDb + 4)) throw Error('Sharp transients');
-    if (!(singlePlate.centroidHz > head.centroidHz && shell.modalPct > singlePlate.modalPct)) {
-      throw Error('Missing shell polish or seam resonance');
+    const { fur, ruff, back, bulb, damp, plate, glide, wave, scales, ember, plush } = results.motion;
+    const mix = results.mixed;
+    check(mix.bulb.centroidHz > mix.damp.centroidHz && mix.plate.centroidHz > mix.glide.centroidHz, 'Masked leaf or shell');
+    check(mix.ember.warmPct > mix.scales.warmPct && mix.ruff.centroidHz < mix.back.centroidHz, 'Masked ember or ruff');
+    check(fur.airPct > 65 && ruff.centroidHz < back.centroidHz && ruff.rms < back.rms, 'Fur nap');
+    check(bulb.centroidHz > damp.centroidHz * 2 && bulb.swellDb > glide.swellDb, 'Leaf swishes');
+    check(damp.swellDb > glide.swellDb && wave.rms === glide.rms, 'Skin drag or wave glide');
+    check(ember.warmPct > scales.warmPct && plush.centroidHz < ruff.centroidHz, 'Missing ember or plush');
+    for (const name of ['plate', 'glide', 'scales']) results.motion[`slow-${name}`] = measure(await render(brush, name, 4, { speed: 0.09 }));
+    check(results.motion['slow-plate'].centroidHz > results.motion['slow-glide'].centroidHz, 'Dry scrape');
+    check(scales.centroidHz > results.motion['slow-scales'].centroidHz * 1.15, 'Scale speed');
+    for (let seed = 1; seed <= 5; seed++) {
+      const tail = measure(await render(brush, 'tail', 4, { seed }));
+      const shell = measure(await render(brush, 'crossings', 4, { seed }));
+      results.accents.push({ tail, shell });
+      check(tail.rms > fur.rms && tail.tone120Db < -25 && tail.tone240Db < -25, 'Static or mains tone');
+      check(tail.edgeDb < fur.edgeDb + 4 && shell.modalPct > plate.modalPct, 'Sparks or seam resonance');
     }
-    if (!(bulb.airPct > skin.airPct && bulb.centroidHz > skin.centroidHz)) throw Error('Missing leaf rustle');
+    for (const mode of ['withdraw', 'away', 'tail-open']) {
+      check(!measure(await render(textures, 'tail', 1, { mode })).peak, `Unexpected contact: ${mode}`);
+    }
+    check(!measure(await render(brush, 'tail', 1, { speed: 0 })).peak, 'Stationary brush');
+    results.still = measure(await render(textures, 'tail', 12, { speed: 0 }));
+    check(results.still.rms > 0.004 && results.still.rms < 0.008, 'Expected quiet breathing under a still hand');
+    for (const [name, frame] of [['tail', 1], ['crossings', 13]]) {
+      const data = (await render({}, name, 1, { switchAt: frame / 60 })).getChannelData(0);
+      check(data.some(x => x !== 0) && data.subarray((frame / 60 + 0.015) * rate).every(x => x === 0), `Leaked accent: ${name}`);
+    }
   }
   document.body.dataset.done = 'passed';
 } catch (error) {
   document.body.dataset.done = 'failed';
-  runs.push(String(error));
+  results.error = String(error);
 }
-document.querySelector('pre').textContent = JSON.stringify(runs, null, 2);
+document.querySelector('pre').textContent = JSON.stringify(results, null, 2);
 </script>

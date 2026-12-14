@@ -11,7 +11,7 @@ Recreate the serene, tactile, semi-realistic overhead petting experience of [pet
   - Real-time `60×38` WebGL1 deformable body mesh (with Canvas 2D fallback) for fingertip depression, lateral skin/coat drag, directional fur-nap shading, breathing rhythm, and seamless ear-region vertex swiveling/flattening (no hard pasted-on ear seams!).
   - Articulated 9-node spring-chain rear tails mapped with matched semi-realistic tail textures (Pikachu's furry zig-zag lightning bolt, Eevee's fluffy brush tail, Charmander's flame-tipped tail, Squirtle's curled wave tail), plus interactive dorsal-bulb petal sway (Bulbasaur) and forehead-curl bounce (Jigglypuff).
   - **Dynamic electric effects on Pikachu**: Triboelectric `staticCharge` builds naturally when petting Pikachu's fur (and surges when stroking near the rosy cheeks or along the **lightning-bolt tail**), spawning animated branching electric arcs/filaments crackling along the tail edges, tiny spark arcs leaping toward nearby fingertips, cheek micro-crackles, and brief warm-golden/cyan moonlight flashes — paired with **dynamic procedural electrostatic crackle & snap sound effects** in Web Audio!
-- **Self-contained static GitHub Pages build**: All semi-realistic `.webp` assets are pre-generated, alpha-matted with clean feathered fur edges, optimized, and bundled inside `public/assets/` (referenced via relative paths with Vite `base: './'`). Web Audio loads two bundled CC0 MP3 recordings on the first sound gesture. No third-party audio requests are needed.
+- **Self-contained static GitHub Pages build**: All semi-realistic `.webp` assets are pre-generated, alpha-matted with clean feathered fur edges, optimized, and bundled inside `public/assets/` (referenced via relative paths with Vite `base: './'`). Web Audio loads a local sound bank and a CC0 fur recording on the first sound gesture. No third-party audio requests are needed.
 
 ---
 
@@ -145,12 +145,6 @@ export interface PokemonSpec {
   ruffRegion?: OvalRegion;       // Cream neck ruff in rest coordinates
   furNapStrength: number;        // 0 (smooth) .. 1 (fluffy)
   particleKind: 'sparks' | 'fluff' | 'pollen' | 'embers' | 'bubbles' | 'notes';
-  audio: {
-    purr: readonly [rate: number, lowpassHz: number];
-    body: readonly [rate: number, lowpassHz: number];
-    formantHz: number;          // Voice resonance and breath filter frequency
-    voice: readonly [VoiceNote] | readonly [VoiceNote, VoiceNote];
-  };
 }
 ```
 
@@ -210,7 +204,7 @@ export interface InteractionSession {
      - `speedFactor = clamp(speed / 0.28, 0, 1) * (1 - 0.35 * clamp((speed - 0.85) / 1.2, 0, 1))`
      - `targetComfort = clamp(pressure * speedFactor, 0, 1)`
    - Exponential smoothing: `tau_rise = 2.4s` rising, `tau_decay = 4.8s` decaying.
-   - Thresholds: breathing deepens subtly up to `+18%`; idle contented tail swishes activate above `0.25`; happy ear micro-twitches & subtle comfort particles activate above `0.35` (particles only during active stroke); happy audio micro-trills eligible during motion above `0.55` comfort with a cooldown of 5 to 8 seconds.
+   - Thresholds: breathing deepens subtly up to `+18%`; idle contented tail swishes activate above `0.25`; happy ear micro-twitches & subtle comfort particles activate above `0.35` (particles only during active stroke). Comfort also increases the voice gain during touch.
 
 2. **Pikachu Dynamic Electric Static (`staticCharge ∈ [0, 1]` + Live Electric Arc Pool)**:
    - Active whenever `spec.electric` is defined (Pikachu!). Resets to `0` on species switch.
@@ -303,37 +297,35 @@ Every layout change (`ResizeObserver`) computes `StageView` across three spaces:
 
 ---
 
-## 5. Contact sounds and purring
+## 5. Comfort voices and contact sounds
 
-Sound starts muted. On the first sound gesture, `SoundEngine` resumes the browser context and decodes two local MP3s in parallel. Both recordings come from Freesound via [Pet the Cat](https://pet-the-cat.pages.dev/) under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+Sound starts muted. The first sound gesture resumes one `AudioContext` and decodes two local mono MP3s in parallel. If one file fails, its layers stay silent. The other file and the live sparks and taps still work.
 
-| File in `public/assets/` | Source | Centered loop span |
+- `public/assets/comfort.mp3` contains original, synthesized sounds, not recordings of animals or characters. The six voices are 11 s each. Seven separate 3 s rubs cover the nonfur surfaces.
+- `public/assets/fur-base.mp3` is `Cat-Petting-02` by [Kim_Kimovna](https://freesound.org/people/Kim_Kimovna/sounds/563746/), [Christian.Combrinck](https://freesound.org/people/Christian.Combrinck/sounds/764963/), and [Sadiquecat](https://freesound.org/people/Sadiquecat/sounds/695629/) via [Pet the Cat](https://pet-the-cat.pages.dev/) under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Only fur uses this 2.32 s loop.
+
+### Palette
+
+| Pokémon | Voice | Surface under the hand |
 |---|---|---|
-| `purr-base.mp3` | `Cat-purr.wav` by [clareboots](https://freesound.org/people/clareboots/sounds/553962/) | 11.770291666666667 s |
-| `fur-base.mp3` | `Cat-Petting-02` by [Kim_Kimovna](https://freesound.org/people/Kim_Kimovna/sounds/563746/), [Christian.Combrinck](https://freesound.org/people/Christian.Combrinck/sounds/764963/), and [Sadiquecat](https://freesound.org/people/Sadiquecat/sounds/695629/) | 2.32 s |
+| Pikachu | Rising pairs of tiny pika chirrups over a furry exhale | Short fur. Electric events add short filtered static, in pairs or triplets at the cheeks and tail. |
+| Eevee | Two puppy snuffles and a descending, voiced nose sigh | The neck ruff and tail are softer and slower than the back. |
+| Bulbasaur | Clusters of fluttering frog pulses with a rounded vowel | Damp drag with small suction releases on skin. Overlapping fibrous swishes on the bulb. |
+| Charmander | Airy lizard chuffs with occasional throat flutter | Dry scale ticks speed up with the hand. The flame adds a warmer ember fizz. |
+| Squirtle | Slow turtle breaths and little rising glugs | Slick skin and wave tail. A dry, resonant scrape on one plate. Crossing a seam adds a short, hollow tap. |
+| Jigglypuff | A floating two-part hum with airy pauses | Soft velour with compression puffs on body and curl. |
 
-If a fetch or decode fails, only that layer uses filtered noise. Both loops run through `StrokeSynth` with independent gains. Muting or hiding the tab releases both layers and fades the master gain to zero in 200 ms. After suspension or an iOS `interrupted` event, the engine retries on `pointerdown`, `pointerup`, `click`, or `keydown` until the context runs again.
+### Playback
 
-### Contact and motion
+The voice follows `PokemonId` and stays in phase across strokes, pauses and recontact. The hand at rest brings it up at gain `0.085`. Airflow shapes the level throughout. Pressure, comfort and motion lift it during a stroke. A still hand keeps quiet breathing. On `tail-open`, `withdraw` or `away`, the voice fades to exactly zero in 3.6 s.
 
-At `rest`, the hand on the body brings up the purr at gain `0.085`. During `stroke-body` and `stroke-tail`, gain rises with pressure and comfort. In both cases, `0.88 + 0.14 * airflow` follows the breathing cycle. A still hand keeps the purr but stops the brush. `tail-open`, `withdraw`, and `away` fade the purr with a 0.45 s time constant and set it to exactly zero after 3.6 s.
+`resolveSurfaceZone` maps the pad back to the resting surface, with tail contact taking priority. Brush speed follows the hand above `0.012`, and pressure and speed set the gain. Only motion above `0.02` can trigger sparks and shell taps. Only those taps use oscillators. A zone or species change fades queued accents in 8 ms and clears their cooldown. Replacing a clip starts the next loop while the old one fades and disconnects. Muting or hiding the page fades the master to zero in 200 ms. After interruption, `SoundEngine` retries on gestures until the context runs again.
 
-Each species sets the playback rate and low-pass cutoff of the purr. A second 520 Hz low-pass filter softens the upper harmonics. The brush uses the fur recording above `0.012` stroke speed. Its playback rate increases with speed. Pressure and speed control its gain. `resolveSurfaceZone` selects the material under the hand, with tail contact taking priority.
+### Authoring and verification
 
-| Pokémon | Purr | Rate | Cutoff | Brush and accents |
-|---|---|---:|---:|---|
-| Pikachu | Light mouse purr | 1.22 | 560 Hz | Short fur. Electric arcs add filtered static with a 2 to 6 ms attack. Cheeks and tail get pairs or triplets. |
-| Eevee | Deep fox purr | 1.03 | 480 Hz | The neck ruff and tail use a slower, softer brush than the back. |
-| Bulbasaur | Slow frog rumble | 0.72 | 310 Hz | The bulb adds leaf rustles with a 45 to 95 ms rise over a brighter brush than the skin. |
-| Charmander | Low dragon rumble | 0.85 | 390 Hz | The flame adds short ember pops and a low flutter to the skin glide. |
-| Squirtle | Rounded turtle murmur | 0.92 | 350 Hz | The shell emphasizes 1.8 kHz. Crossing a plate seam adds damped 260 and 540 Hz tones. The head, limbs, and tail use smooth skin. |
-| Jigglypuff | Light lullaby sigh | 1.14 | 430 Hz | The body and curl share a slow plush rub. |
+Run `python3 scripts/make-sound-bank.py` to regenerate **both** `comfort.mp3` and `src/audio/bank.ts`. The generator seeds each sound by name. Tested with Python 3.13, NumPy 2.5.5, SciPy 1.18.1 and FFmpeg 9.0.1 with libmp3lame. These tools are not needed for the site build. Commit both outputs together. Cues are seconds, not source sample counts. Each cut has 100 ms of extra sound on either side. `loadTextures` centers the timeline in the decoded duration and blends the last 40 ms of each loop into its own decoded pre-roll. All cues share the same buffer.
 
-Only motion above `0.02` can start accents or calls. `ComfortModel` queues a call above `0.55` comfort with a 5 to 8 second cooldown. Each call follows one or two `VoiceNote` contours with a filtered breath. Only calls and shell taps use oscillators. Each one-shot has a stop time and disconnects on `ended`.
-
-### Acoustic verification
-
-Run `npm run dev` and open `/scripts/measure-audio.html` in Chrome. The page uses the production decoder and rejects fallback buffers. Five seeded `OfflineAudioContext` trials at 48 kHz check the rest level, release, clipping, and the active mix. Motion checks substitute a silent purr buffer to distinguish brush noise from the low purr. They compare fur and tail, head and shell, a single plate and seam crossings, and skin and bulb. The page prints JSON and sets `document.body.dataset.done` to `passed` or `failed`.
+Run `npm run dev` and open `/scripts/measure-audio.html` in Chrome. It checks the real MP3 splices at 44.1 and 48 kHz, renders 34 s of rest and motion per voice, compares isolated brushes with full mixes, and checks five seeds for accents. It prints JSON and sets `document.body.dataset.done` to `passed` or `failed`. Also listen on a small speaker over several loops. Compare slow strokes on one plate and on skin, and listen for repeats, sharp edges or accents that survive a switch.
 
 ---
 
@@ -370,7 +362,7 @@ pet-the-thing/
 ├── DESIGN.md
 ├── public/
 │   └── assets/
-│       ├── purr-base.mp3 / fur-base.mp3
+│       ├── comfort.mp3 / fur-base.mp3
 │       ├── room.webp / couch.webp / grass.webp
 │       ├── hand-open.webp / hand-grip.webp
 │       ├── hand-feminine-open.webp / hand-feminine-grip.webp
@@ -383,6 +375,7 @@ pet-the-thing/
 │       ├── squirtle-body.webp / squirtle-tail.webp / squirtle-swatch.webp
 │       └── jigglypuff-body.webp / jigglypuff-swatch.webp
 ├── scripts/
+│   ├── make-sound-bank.py          # Offline MP3 and cue sheet generator
 │   ├── measure-audio.html           # OfflineAudioContext checks
 │   ├── manicures.py                 # Dainty nail sheet and crop manifest
 │   └── matte_assets.py              # Reproducible alpha-matting, nail masks & WebP optimization
@@ -393,7 +386,7 @@ pet-the-thing/
 │   ├── pokemon/ (registry.ts, assets.ts, particles.ts)
 │   ├── physics/ (bodyMesh.ts, tailPhysics.ts, comfort.ts, electric.ts)
 │   ├── render/ (meshRenderer.ts, tailRenderer.ts, handRenderer.ts, electricRenderer.ts, moonlight.ts, stageRenderer.ts)
-│   └── audio/ (soundEngine.ts, strokeSynth.ts, surfaceZone.ts, texture.ts)
+│   └── audio/ (bank.ts, soundEngine.ts, strokeSynth.ts, surfaceZone.ts, texture.ts)
 └── tests/
     ├── interaction.test.ts
     ├── physics.test.ts

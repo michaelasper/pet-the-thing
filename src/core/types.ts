@@ -115,17 +115,6 @@ export interface ShellRegionSpec extends OvalRegion {
   localDentFactor: number;
 }
 
-export type VoiceNote = readonly [startHz: number, bendHz: number, endHz: number, seconds: number];
-
-export type LoopTone = readonly [rate: number, lowpassHz: number];
-
-export interface PokemonAudioProfile {
-  purr: LoopTone;
-  body: LoopTone;
-  formantHz: number;
-  voice: readonly [VoiceNote] | readonly [VoiceNote, VoiceNote];
-}
-
 export interface PokemonSpec {
   id: PokemonId;
   name: string;
@@ -146,7 +135,6 @@ export interface PokemonSpec {
   furNapStrength: number;
   particleKind: 'sparks' | 'fluff' | 'pollen' | 'embers' | 'bubbles' | 'notes';
   fringeColor: string;
-  audio: PokemonAudioProfile;
 }
 
 export interface StageView {
